@@ -48,6 +48,8 @@ def test_bithumb_client_authenticates_and_maps_cash_and_crypto_positions():
                     },
                 ],
             )
+        if request.url.path == "/v1/market/all":
+            return httpx.Response(200, json=[{"market": "KRW-BTC", "korean_name": "비트코인"}])
         assert request.url.path == "/v1/ticker"
         assert request.url.params["markets"] == "KRW-BTC"
         return httpx.Response(200, json=[{"market": "KRW-BTC", "trade_price": 60000000}])
@@ -69,6 +71,44 @@ def test_bithumb_client_authenticates_and_maps_cash_and_crypto_positions():
     assert positions[1].average_cost == 50_000_000
     assert positions[1].current_price == 60_000_000
     assert positions[1].source == "bithumb"
+
+
+def test_bithumb_client_ignores_non_tradable_account_assets_before_ticker_request():
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/v1/accounts":
+            return httpx.Response(
+                200,
+                json=[
+                    {
+                        "currency": "P",
+                        "balance": "10",
+                        "locked": "0",
+                        "avg_buy_price": "0",
+                        "unit_currency": "KRW",
+                    },
+                    {
+                        "currency": "BTC",
+                        "balance": "0.1",
+                        "locked": "0",
+                        "avg_buy_price": "50000000",
+                        "unit_currency": "KRW",
+                    },
+                ],
+            )
+        if request.url.path == "/v1/market/all":
+            return httpx.Response(200, json=[{"market": "KRW-BTC", "korean_name": "비트코인"}])
+        assert request.url.path == "/v1/ticker"
+        assert request.url.params["markets"] == "KRW-BTC"
+        return httpx.Response(200, json=[{"market": "KRW-BTC", "trade_price": 60000000}])
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as http_client:
+        positions = BithumbClient(
+            access_key="access-key",
+            secret_key="secret-key",
+            http_client=http_client,
+        ).fetch_positions()
+
+    assert [position.symbol for position in positions] == ["BTC"]
 
 
 def test_kiwoom_client_issues_read_only_balance_request_and_maps_domestic_stock():

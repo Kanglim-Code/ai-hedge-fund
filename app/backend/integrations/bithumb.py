@@ -70,7 +70,17 @@ class BithumbClient:
             if account.get("currency") != "KRW"
             and _number(account.get("balance")) + _number(account.get("locked")) > 0
         ]
-        markets = [f"{account.get('unit_currency', 'KRW')}-{account['currency']}" for account in crypto_accounts]
+        market_response = self.http_client.get(f"{self.base_url}/v1/market/all")
+        market_response.raise_for_status()
+        market_names = {
+            item["market"]: str(item.get("korean_name") or item["market"].split("-", 1)[-1])
+            for item in market_response.json()
+        }
+        markets = [
+            f"{account.get('unit_currency', 'KRW')}-{account['currency']}"
+            for account in crypto_accounts
+            if f"{account.get('unit_currency', 'KRW')}-{account['currency']}" in market_names
+        ]
         prices: dict[str, float] = {}
         if markets:
             response = self.http_client.get(
@@ -108,7 +118,7 @@ class BithumbClient:
             positions.append(
                 PortfolioPositionInput(
                     symbol=symbol,
-                    name=symbol,
+                    name=market_names[market],
                     asset_type=AssetType.CRYPTO,
                     quantity=quantity,
                     average_cost=_number(account.get("avg_buy_price")),
