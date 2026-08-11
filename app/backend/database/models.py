@@ -117,7 +117,7 @@ class AssetPosition(Base):
 
     __tablename__ = "asset_positions"
     __table_args__ = (
-        UniqueConstraint("symbol", "asset_type", name="uq_asset_position_symbol_type"),
+        UniqueConstraint("source", "external_id", name="uq_asset_position_source_external"),
     )
 
     id = Column(Integer, primary_key=True, index=True)
@@ -128,6 +128,9 @@ class AssetPosition(Base):
     average_cost = Column(Float, nullable=False)
     current_price = Column(Float, nullable=False)
     currency = Column(String(3), nullable=False, default="USD")
+    source = Column(String(30), nullable=False, default="manual", index=True)
+    external_id = Column(String(100), nullable=False)
+    synced_at = Column(DateTime(timezone=True), nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), onupdate=func.now())
 

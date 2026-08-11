@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Bitcoin, BriefcaseBusiness, RefreshCw, TrendingDown, TrendingUp } from 'lucide-react';
+import { Bitcoin, BriefcaseBusiness, CircleDollarSign, DatabaseZap, RefreshCw, TrendingDown, TrendingUp } from 'lucide-react';
 
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -8,158 +8,158 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { cn } from '@/lib/utils';
 
 const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000';
-
-type AssetType = 'stock' | 'crypto';
+type AssetType = 'stock' | 'crypto' | 'cash';
+type Currency = 'KRW' | 'USD' | 'JPY';
 
 interface PortfolioPosition {
-  id: number;
-  symbol: string;
-  name: string;
-  asset_type: AssetType;
-  quantity: number;
-  average_cost: number;
-  current_price: number;
-  currency: string;
-  market_value: number;
-  cost_basis: number;
-  unrealized_pnl: number;
-  unrealized_pnl_percent: number | null;
+  id: number; symbol: string; name: string; asset_type: AssetType; quantity: number;
+  average_cost: number; current_price: number; currency: Currency; source: string;
+  external_id: string; synced_at: string | null; market_value: number; cost_basis: number;
+  unrealized_pnl: number; unrealized_pnl_percent: number | null; market_value_base: number | null;
+  cost_basis_base: number | null; unrealized_pnl_base: number | null;
 }
-
+interface CurrencyTotals { market_value: number; cost_basis: number; unrealized_pnl: number; }
 interface PortfolioSummary {
-  total_market_value: number;
-  total_cost_basis: number;
-  total_unrealized_pnl: number;
-  total_unrealized_pnl_percent: number | null;
-  allocation_by_asset_type: Partial<Record<AssetType, number>>;
-  positions: PortfolioPosition[];
+  base_currency: Currency; exchange_rates: Partial<Record<Currency, number>>;
+  missing_exchange_rates: Currency[]; total_market_value: number; total_cost_basis: number;
+  total_unrealized_pnl: number; total_unrealized_pnl_percent: number | null;
+  totals_by_currency: Partial<Record<Currency, CurrencyTotals>>;
+  allocation_by_asset_type: Partial<Record<AssetType, number>>; positions: PortfolioPosition[];
 }
+interface ConnectionStatus {
+  source: string; configured: boolean; read_only: boolean;
+  supported_currencies: Currency[]; note: string | null;
+}
+interface SyncResult { source: string; status: string; synced_positions: number; message?: string | null; }
 
 const EMPTY_SUMMARY: PortfolioSummary = {
-  total_market_value: 0,
-  total_cost_basis: 0,
-  total_unrealized_pnl: 0,
-  total_unrealized_pnl_percent: null,
-  allocation_by_asset_type: {},
-  positions: [],
+  base_currency: 'KRW', exchange_rates: { KRW: 1 }, missing_exchange_rates: [],
+  total_market_value: 0, total_cost_basis: 0, total_unrealized_pnl: 0,
+  total_unrealized_pnl_percent: null, totals_by_currency: {},
+  allocation_by_asset_type: {}, positions: [],
 };
+const SOURCE_LABELS: Record<string, string> = { kiwoom: '키움', bithumb: '빗썸', manual: '수동' };
+const localeFor = (currency: Currency) => currency === 'KRW' ? 'ko-KR' : currency === 'JPY' ? 'ja-JP' : 'en-US';
+const formatCurrency = (value: number, currency: Currency) => new Intl.NumberFormat(localeFor(currency), {
+  style: 'currency', currency, maximumFractionDigits: currency === 'KRW' || currency === 'JPY' ? 0 : 2,
+}).format(value);
+const formatPercent = (value: number | null) => value === null ? '—' : `${value >= 0 ? '+' : ''}${value.toFixed(2)}%`;
 
-const formatCurrency = (value: number, currency = 'USD') =>
-  new Intl.NumberFormat('en-US', {
-    style: 'currency',
-    currency,
-    minimumFractionDigits: 2,
-  }).format(value);
-
-const formatPercent = (value: number | null) =>
-  value === null ? '—' : `${value >= 0 ? '+' : ''}${value.toFixed(2)}%`;
+async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(url, init);
+  if (!response.ok) throw new Error(`요청에 실패했습니다 (${response.status})`);
+  return response.json() as Promise<T>;
+}
 
 export function PortfolioDashboard() {
   const [summary, setSummary] = useState<PortfolioSummary>(EMPTY_SUMMARY);
+  const [connections, setConnections] = useState<ConnectionStatus[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [isSyncing, setIsSyncing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [syncMessage, setSyncMessage] = useState<string | null>(null);
 
-  const loadPortfolio = useCallback(async () => {
-    setIsLoading(true);
-    setError(null);
+  const loadDashboard = useCallback(async () => {
+    setIsLoading(true); setError(null);
     try {
-      const response = await fetch(`${API_BASE_URL}/portfolio`);
-      if (!response.ok) {
-        throw new Error(`포트폴리오를 불러오지 못했습니다 (${response.status})`);
-      }
-      setSummary(await response.json() as PortfolioSummary);
+      const [portfolio, statuses] = await Promise.all([
+        fetchJson<PortfolioSummary>(`${API_BASE_URL}/portfolio`),
+        fetchJson<ConnectionStatus[]>(`${API_BASE_URL}/portfolio/connections`),
+      ]);
+      setSummary(portfolio); setConnections(statuses);
     } catch (loadError) {
       setError(loadError instanceof Error ? loadError.message : '알 수 없는 오류가 발생했습니다.');
-    } finally {
-      setIsLoading(false);
-    }
+    } finally { setIsLoading(false); }
   }, []);
 
-  useEffect(() => {
-    void loadPortfolio();
-  }, [loadPortfolio]);
+  useEffect(() => { void loadDashboard(); }, [loadDashboard]);
+
+  const syncAccounts = async () => {
+    setIsSyncing(true); setError(null); setSyncMessage(null);
+    try {
+      const results = await fetchJson<SyncResult[]>(`${API_BASE_URL}/portfolio/sync`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sources: connections.filter(item => item.configured).map(item => item.source) }),
+      });
+      const failures = results.filter(item => item.status !== 'success');
+      if (failures.length) throw new Error(failures.map(item => `${SOURCE_LABELS[item.source] ?? item.source}: ${item.message ?? item.status}`).join(', '));
+      setSyncMessage('동기화 완료');
+      await loadDashboard();
+    } catch (syncError) {
+      setError(syncError instanceof Error ? syncError.message : '동기화 중 오류가 발생했습니다.');
+    } finally { setIsSyncing(false); }
+  };
 
   const pnlIsPositive = summary.total_unrealized_pnl >= 0;
-  const stockAllocation = summary.allocation_by_asset_type.stock ?? 0;
-  const cryptoAllocation = summary.allocation_by_asset_type.crypto ?? 0;
+  const configuredConnections = connections.filter(item => item.configured);
 
   return (
     <section className="h-full overflow-auto bg-background p-6">
       <div className="mx-auto flex max-w-7xl flex-col gap-6">
-        <header className="flex items-start justify-between gap-4">
+        <header className="flex flex-wrap items-start justify-between gap-4">
           <div>
-            <div className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.2em] text-muted-foreground">
-              <BriefcaseBusiness size={14} /> Portfolio cockpit
-            </div>
+            <div className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.2em] text-muted-foreground"><BriefcaseBusiness size={14} /> Portfolio cockpit</div>
             <h1 className="text-3xl font-semibold tracking-tight">통합 자산 대시보드</h1>
-            <p className="mt-2 text-sm text-muted-foreground">
-              주식과 코인 보유 자산을 한 화면에서 비교하고 손익과 배분을 확인합니다.
-            </p>
+            <p className="mt-2 text-sm text-muted-foreground">키움증권과 빗썸의 조회 전용 API를 통해 주식·코인·현금을 통합합니다.</p>
           </div>
-          <Button variant="outline" size="sm" onClick={() => void loadPortfolio()} disabled={isLoading}>
-            <RefreshCw size={14} className={cn('mr-2', isLoading && 'animate-spin')} />
-            새로고침
-          </Button>
+          <div className="flex gap-2">
+            <Button variant="default" size="sm" onClick={() => void syncAccounts()} disabled={isSyncing || configuredConnections.length === 0}>
+              <DatabaseZap size={14} className={cn('mr-2', isSyncing && 'animate-pulse')} />계좌 동기화
+            </Button>
+            <Button variant="outline" size="sm" onClick={() => void loadDashboard()} disabled={isLoading}>
+              <RefreshCw size={14} className={cn('mr-2', isLoading && 'animate-spin')} />새로고침
+            </Button>
+          </div>
         </header>
 
-        {error && (
-          <div role="alert" className="rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-300">
-            {error}
+        <div className="flex flex-wrap items-center gap-2">
+          {connections.map(connection => <ConnectionBadge key={connection.source} connection={connection} />)}
+          {syncMessage && <span className="text-xs font-medium text-emerald-400">{syncMessage}</span>}
+        </div>
+
+        {error && <div role="alert" className="rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-300">{error}</div>}
+        {summary.missing_exchange_rates.length > 0 && (
+          <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-200">
+            {summary.missing_exchange_rates.join(', ')} 환율이 없어 해당 통화는 {summary.base_currency} 합계에서 제외됐습니다. `.env`의 FX 환율을 설정하세요.
           </div>
         )}
 
         <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-          <MetricCard label="총 평가금액" value={formatCurrency(summary.total_market_value)} helper={`${summary.positions.length}개 자산`} />
-          <MetricCard label="총 투자원금" value={formatCurrency(summary.total_cost_basis)} helper="평균 매입가 기준" />
-          <MetricCard
-            label="미실현 손익"
-            value={formatCurrency(summary.total_unrealized_pnl)}
-            helper={formatPercent(summary.total_unrealized_pnl_percent)}
-            positive={pnlIsPositive}
-          />
+          <MetricCard label={`총 평가금액 (${summary.base_currency})`} value={formatCurrency(summary.total_market_value, summary.base_currency)} helper={`${summary.positions.length}개 자산`} />
+          <MetricCard label="총 투자원금" value={formatCurrency(summary.total_cost_basis, summary.base_currency)} helper="환율 적용 기준" />
+          <MetricCard label="미실현 손익" value={formatCurrency(summary.total_unrealized_pnl, summary.base_currency)} helper={formatPercent(summary.total_unrealized_pnl_percent)} positive={pnlIsPositive} />
           <Card className="border-border/70 bg-card/70">
             <CardHeader className="pb-2"><CardTitle className="text-sm font-medium text-muted-foreground">자산 배분</CardTitle></CardHeader>
-            <CardContent className="space-y-3">
-              <AllocationRow label="주식" value={stockAllocation} color="bg-sky-500" />
-              <AllocationRow label="코인" value={cryptoAllocation} color="bg-amber-500" />
+            <CardContent className="space-y-2">
+              <AllocationRow label="주식" value={summary.allocation_by_asset_type.stock ?? 0} color="bg-sky-500" />
+              <AllocationRow label="코인" value={summary.allocation_by_asset_type.crypto ?? 0} color="bg-amber-500" />
+              <AllocationRow label="현금" value={summary.allocation_by_asset_type.cash ?? 0} color="bg-emerald-500" />
             </CardContent>
           </Card>
+        </div>
+
+        <div className="grid gap-3 md:grid-cols-3">
+          {(['KRW', 'USD', 'JPY'] as Currency[]).map(currency => {
+            const totals = summary.totals_by_currency[currency];
+            return <Card key={currency} className="border-border/60 bg-card/40"><CardContent className="p-4"><div className="text-xs text-muted-foreground">{currency} 원화폐 평가액</div><div className="mt-1 font-semibold tabular-nums">{totals ? formatCurrency(totals.market_value, currency) : '—'}</div></CardContent></Card>;
+          })}
         </div>
 
         <Card className="border-border/70 bg-card/70">
           <CardHeader><CardTitle className="text-base">보유 자산</CardTitle></CardHeader>
           <CardContent>
-            {isLoading && summary.positions.length === 0 ? (
-              <div className="py-12 text-center text-sm text-muted-foreground">포트폴리오를 불러오는 중입니다…</div>
-            ) : summary.positions.length === 0 ? (
-              <div className="py-12 text-center text-sm text-muted-foreground">
-                아직 등록된 자산이 없습니다. API 문서에서 첫 포지션을 추가해 보세요.
-              </div>
-            ) : (
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>자산</TableHead><TableHead>구분</TableHead><TableHead className="text-right">수량</TableHead>
-                    <TableHead className="text-right">현재가</TableHead><TableHead className="text-right">평가금액</TableHead><TableHead className="text-right">손익</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {summary.positions.map((position) => (
-                    <TableRow key={position.id}>
-                      <TableCell><div className="font-medium">{position.name}</div><div className="text-xs text-muted-foreground">{position.symbol}</div></TableCell>
-                      <TableCell><AssetBadge type={position.asset_type} /></TableCell>
-                      <TableCell className="text-right tabular-nums">{position.quantity.toLocaleString()}</TableCell>
-                      <TableCell className="text-right tabular-nums">{formatCurrency(position.current_price, position.currency)}</TableCell>
-                      <TableCell className="text-right font-medium tabular-nums">{formatCurrency(position.market_value, position.currency)}</TableCell>
-                      <TableCell className={cn('text-right tabular-nums', position.unrealized_pnl >= 0 ? 'text-emerald-400' : 'text-red-400')}>
-                        <div>{formatCurrency(position.unrealized_pnl, position.currency)}</div>
-                        <div className="text-xs">{formatPercent(position.unrealized_pnl_percent)}</div>
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            )}
+            {isLoading && summary.positions.length === 0 ? <div className="py-12 text-center text-sm text-muted-foreground">포트폴리오를 불러오는 중입니다…</div>
+              : summary.positions.length === 0 ? <div className="py-12 text-center text-sm text-muted-foreground">API 키를 로컬 `.env`에 설정한 뒤 계좌 동기화를 실행하세요.</div>
+              : <Table><TableHeader><TableRow><TableHead>자산</TableHead><TableHead>출처</TableHead><TableHead>구분</TableHead><TableHead className="text-right">수량</TableHead><TableHead className="text-right">현재가</TableHead><TableHead className="text-right">평가금액</TableHead><TableHead className="text-right">손익</TableHead></TableRow></TableHeader>
+                <TableBody>{summary.positions.map(position => <TableRow key={position.id}>
+                  <TableCell><div className="font-medium">{position.name}</div><div className="text-xs text-muted-foreground">{position.symbol} · {position.currency}</div></TableCell>
+                  <TableCell><Badge variant="secondary">{SOURCE_LABELS[position.source] ?? position.source}</Badge></TableCell>
+                  <TableCell><AssetBadge type={position.asset_type} /></TableCell>
+                  <TableCell className="text-right tabular-nums">{position.quantity.toLocaleString()}</TableCell>
+                  <TableCell className="text-right tabular-nums">{formatCurrency(position.current_price, position.currency)}</TableCell>
+                  <TableCell className="text-right font-medium tabular-nums">{formatCurrency(position.market_value, position.currency)}</TableCell>
+                  <TableCell className={cn('text-right tabular-nums', position.unrealized_pnl >= 0 ? 'text-emerald-400' : 'text-red-400')}><div>{formatCurrency(position.unrealized_pnl, position.currency)}</div><div className="text-xs">{formatPercent(position.unrealized_pnl_percent)}</div></TableCell>
+                </TableRow>)}</TableBody></Table>}
           </CardContent>
         </Card>
       </div>
@@ -167,19 +167,18 @@ export function PortfolioDashboard() {
   );
 }
 
-function MetricCard({ label, value, helper, positive }: { label: string; value: string; helper: string; positive?: boolean }) {
-  return (
-    <Card className="border-border/70 bg-card/70">
-      <CardHeader className="pb-2"><CardTitle className="text-sm font-medium text-muted-foreground">{label}</CardTitle></CardHeader>
-      <CardContent><div className="text-2xl font-semibold tabular-nums">{value}</div><div className={cn('mt-2 flex items-center gap-1 text-xs text-muted-foreground', positive !== undefined && (positive ? 'text-emerald-400' : 'text-red-400'))}>{positive !== undefined && (positive ? <TrendingUp size={13} /> : <TrendingDown size={13} />)}{helper}</div></CardContent>
-    </Card>
-  );
+function ConnectionBadge({ connection }: { connection: ConnectionStatus }) {
+  const label = SOURCE_LABELS[connection.source] ?? connection.source;
+  return <Badge variant="outline" title={connection.note ?? undefined} className={connection.configured ? 'gap-1 border-emerald-500/30 text-emerald-400' : 'gap-1 border-muted text-muted-foreground'}><span>{label} {connection.configured ? '연결됨' : '미설정'}</span><span>· 조회 전용</span></Badge>;
 }
-
+function MetricCard({ label, value, helper, positive }: { label: string; value: string; helper: string; positive?: boolean }) {
+  return <Card className="border-border/70 bg-card/70"><CardHeader className="pb-2"><CardTitle className="text-sm font-medium text-muted-foreground">{label}</CardTitle></CardHeader><CardContent><div className="text-2xl font-semibold tabular-nums">{value}</div><div className={cn('mt-2 flex items-center gap-1 text-xs text-muted-foreground', positive !== undefined && (positive ? 'text-emerald-400' : 'text-red-400'))}>{positive !== undefined && (positive ? <TrendingUp size={13} /> : <TrendingDown size={13} />)}{helper}</div></CardContent></Card>;
+}
 function AllocationRow({ label, value, color }: { label: string; value: number; color: string }) {
   return <div><div className="mb-1 flex justify-between text-xs"><span>{label}</span><span className="tabular-nums">{value.toFixed(1)}%</span></div><div className="h-1.5 overflow-hidden rounded-full bg-muted"><div className={cn('h-full rounded-full', color)} style={{ width: `${Math.min(value, 100)}%` }} /></div></div>;
 }
-
 function AssetBadge({ type }: { type: AssetType }) {
-  return <Badge variant="outline" className={cn('gap-1', type === 'stock' ? 'border-sky-500/30 text-sky-400' : 'border-amber-500/30 text-amber-400')}>{type === 'crypto' ? <Bitcoin size={12} /> : <BriefcaseBusiness size={12} />}{type === 'stock' ? '주식' : '코인'}</Badge>;
+  const icon = type === 'crypto' ? <Bitcoin size={12} /> : type === 'cash' ? <CircleDollarSign size={12} /> : <BriefcaseBusiness size={12} />;
+  const label = type === 'stock' ? '주식' : type === 'crypto' ? '코인' : '현금';
+  return <Badge variant="outline" className={cn('gap-1', type === 'stock' ? 'border-sky-500/30 text-sky-400' : type === 'crypto' ? 'border-amber-500/30 text-amber-400' : 'border-emerald-500/30 text-emerald-400')}>{icon}{label}</Badge>;
 }

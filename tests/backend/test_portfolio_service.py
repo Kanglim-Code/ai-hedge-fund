@@ -1,6 +1,6 @@
 import pytest
 
-from app.backend.models.portfolio import AssetType, PortfolioPositionInput
+from app.backend.models.portfolio import AssetType, Currency, PortfolioPositionInput
 from app.backend.services.portfolio_dashboard import calculate_portfolio_summary
 
 
@@ -47,6 +47,73 @@ def test_calculate_portfolio_summary_handles_empty_portfolio():
     assert summary.positions == []
 
 
+def test_calculate_portfolio_summary_converts_krw_usd_and_future_jpy_to_krw():
+    positions = [
+        PortfolioPositionInput(
+            symbol="005930",
+            name="Samsung Electronics",
+            asset_type=AssetType.STOCK,
+            quantity=10,
+            average_cost=70_000,
+            current_price=75_000,
+            currency=Currency.KRW,
+        ),
+        PortfolioPositionInput(
+            symbol="AAPL",
+            name="Apple",
+            asset_type=AssetType.STOCK,
+            quantity=1,
+            average_cost=200,
+            current_price=220,
+            currency=Currency.USD,
+        ),
+        PortfolioPositionInput(
+            symbol="7203",
+            name="Toyota",
+            asset_type=AssetType.STOCK,
+            quantity=1,
+            average_cost=2_500,
+            current_price=2_700,
+            currency=Currency.JPY,
+        ),
+    ]
+
+    summary = calculate_portfolio_summary(
+        positions,
+        base_currency=Currency.KRW,
+        exchange_rates={Currency.KRW: 1, Currency.USD: 1_400, Currency.JPY: 9.5},
+    )
+
+    assert summary.base_currency == Currency.KRW
+    assert summary.total_market_value == pytest.approx(1_083_650)
+    assert summary.totals_by_currency[Currency.USD].market_value == 220
+    assert summary.totals_by_currency[Currency.JPY].market_value == 2_700
+    assert summary.positions[1].market_value_base == pytest.approx(308_000)
+    assert summary.missing_exchange_rates == []
+
+
+def test_calculate_portfolio_summary_reports_missing_fx_rate_without_mixing_money():
+    position = PortfolioPositionInput(
+        symbol="AAPL",
+        name="Apple",
+        asset_type=AssetType.STOCK,
+        quantity=1,
+        average_cost=200,
+        current_price=220,
+        currency=Currency.USD,
+    )
+
+    summary = calculate_portfolio_summary(
+        [position],
+        base_currency=Currency.KRW,
+        exchange_rates={Currency.KRW: 1},
+    )
+
+    assert summary.total_market_value == 0
+    assert summary.missing_exchange_rates == [Currency.USD]
+    assert summary.positions[0].market_value_base is None
+
+
 def test_portfolio_position_normalizes_symbol_and_rejects_negative_values():
     position = PortfolioPositionInput(
         symbol=" btc ",
@@ -69,13 +136,12 @@ def test_portfolio_position_normalizes_symbol_and_rejects_negative_values():
             current_price=120,
         )
 
-    with pytest.raises(ValueError, match="USD"):
-        PortfolioPositionInput(
-            symbol="005930",
-            name="Samsung Electronics",
-            asset_type=AssetType.STOCK,
-            quantity=1,
-            average_cost=70_000,
-            current_price=75_000,
-            currency="KRW",
-        )
+    assert PortfolioPositionInput(
+        symbol="005930",
+        name="Samsung Electronics",
+        asset_type=AssetType.STOCK,
+        quantity=1,
+        average_cost=70_000,
+        current_price=75_000,
+        currency="krw",
+    ).currency == Currency.KRW

@@ -5,7 +5,8 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app.backend.database.connection import Base, get_db
-from app.backend.routes.portfolio import router
+from app.backend.models.portfolio import AssetType, Currency, PortfolioPositionInput
+from app.backend.routes.portfolio import get_connectors, router
 
 
 def make_client() -> TestClient:
@@ -30,7 +31,8 @@ def make_client() -> TestClient:
     return TestClient(app)
 
 
-def test_portfolio_api_persists_position_and_returns_unified_summary():
+def test_portfolio_api_persists_position_and_returns_unified_summary(monkeypatch):
+    monkeypatch.setenv("PORTFOLIO_BASE_CURRENCY", "USD")
     client = make_client()
 
     response = client.post(
@@ -74,3 +76,54 @@ def test_portfolio_api_deletes_position():
     assert response.status_code == 204
     assert client.get("/portfolio").json()["positions"] == []
     assert client.delete(f"/portfolio/positions/{created['id']}").status_code == 404
+
+
+def test_connections_report_configuration_without_exposing_secrets(monkeypatch):
+    monkeypatch.setenv("KIWOOM_APP_KEY", "kiwoom-app")
+    monkeypatch.setenv("KIWOOM_SECRET_KEY", "kiwoom-secret")
+    monkeypatch.setenv("BITHUMB_ACCESS_KEY", "bithumb-access")
+    monkeypatch.setenv("BITHUMB_SECRET_KEY", "bithumb-secret")
+    client = make_client()
+
+    response = client.get("/portfolio/connections")
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert [item["source"] for item in payload] == ["kiwoom", "bithumb"]
+    assert all(item["configured"] for item in payload)
+    assert "kiwoom-secret" not in response.text
+    assert payload[0]["supported_currencies"] == ["KRW"]
+
+
+class RouteFakeConnector:
+    source = "bithumb"
+
+    def fetch_positions(self):
+        return [
+            PortfolioPositionInput(
+                symbol="BTC",
+                name="Bitcoin",
+                asset_type=AssetType.CRYPTO,
+                quantity=0.1,
+                average_cost=50_000_000,
+                current_price=60_000_000,
+                currency=Currency.KRW,
+                source="bithumb",
+                external_id="KRW-BTC",
+            )
+        ]
+
+
+def test_sync_endpoint_uses_read_only_connector_and_updates_portfolio():
+    client = make_client()
+    client.app.dependency_overrides[get_connectors] = lambda: {"bithumb": RouteFakeConnector()}
+
+    response = client.post("/portfolio/sync", json={"sources": ["bithumb"]})
+
+    assert response.status_code == 200
+    assert response.json() == [
+        {"source": "bithumb", "status": "success", "synced_positions": 1, "message": None}
+    ]
+    summary = client.get("/portfolio").json()
+    assert summary["base_currency"] == "KRW"
+    assert summary["positions"][0]["source"] == "bithumb"

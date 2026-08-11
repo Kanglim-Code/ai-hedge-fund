@@ -1,0 +1,218 @@
+import base64
+import json
+
+import httpx
+import pytest
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
+
+from app.backend.database.connection import Base
+from app.backend.integrations.bithumb import BithumbClient
+from app.backend.integrations.kiwoom import KiwoomClient
+from app.backend.models.portfolio import AssetType, Currency, PortfolioPositionInput
+from app.backend.repositories.portfolio_repository import PortfolioRepository
+from app.backend.services.portfolio_sync import PortfolioSyncService
+
+
+def _decode_jwt_payload(token: str) -> dict:
+    payload = token.split(".")[1]
+    payload += "=" * (-len(payload) % 4)
+    return json.loads(base64.urlsafe_b64decode(payload))
+
+
+def test_bithumb_client_authenticates_and_maps_cash_and_crypto_positions():
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/v1/accounts":
+            assert request.headers["authorization"].startswith("Bearer ")
+            payload = _decode_jwt_payload(request.headers["authorization"].split()[1])
+            assert payload["access_key"] == "access-key"
+            assert "nonce" in payload
+            assert "timestamp" in payload
+            return httpx.Response(
+                200,
+                json=[
+                    {
+                        "currency": "KRW",
+                        "balance": "1000000",
+                        "locked": "0",
+                        "avg_buy_price": "0",
+                        "unit_currency": "KRW",
+                    },
+                    {
+                        "currency": "BTC",
+                        "balance": "0.1",
+                        "locked": "0.02",
+                        "avg_buy_price": "50000000",
+                        "unit_currency": "KRW",
+                    },
+                ],
+            )
+        assert request.url.path == "/v1/ticker"
+        assert request.url.params["markets"] == "KRW-BTC"
+        return httpx.Response(200, json=[{"market": "KRW-BTC", "trade_price": 60000000}])
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as http_client:
+        positions = BithumbClient(
+            access_key="access-key",
+            secret_key="secret-key",
+            http_client=http_client,
+        ).fetch_positions()
+
+    assert [(position.symbol, position.asset_type) for position in positions] == [
+        ("KRW", AssetType.CASH),
+        ("BTC", AssetType.CRYPTO),
+    ]
+    assert positions[0].quantity == 1_000_000
+    assert positions[0].currency == Currency.KRW
+    assert positions[1].quantity == pytest.approx(0.12)
+    assert positions[1].average_cost == 50_000_000
+    assert positions[1].current_price == 60_000_000
+    assert positions[1].source == "bithumb"
+
+
+def test_kiwoom_client_issues_read_only_balance_request_and_maps_domestic_stock():
+    balance_requests = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal balance_requests
+        if request.url.path == "/oauth2/token":
+            body = json.loads(request.content)
+            assert body == {
+                "grant_type": "client_credentials",
+                "appkey": "app-key",
+                "secretkey": "secret-key",
+            }
+            return httpx.Response(
+                200,
+                json={"token": "access-token", "token_type": "Bearer", "expires_dt": "20991231235959"},
+            )
+
+        assert request.url.path == "/api/dostk/acnt"
+        balance_requests += 1
+        assert request.headers["authorization"] == "Bearer access-token"
+        assert request.headers["api-id"] == "kt00018"
+        assert json.loads(request.content) == {"qry_tp": "1", "dmst_stex_tp": "KRX"}
+        if balance_requests == 2:
+            assert request.headers["cont-yn"] == "Y"
+            assert request.headers["next-key"] == "next-page"
+            return httpx.Response(
+                200,
+                json={
+                    "return_code": 0,
+                    "acnt_evlt_remn_indv_tot": [
+                        {
+                            "stk_cd": "A000660",
+                            "stk_nm": "SK하이닉스",
+                            "rmnd_qty": "2",
+                            "pur_pric": "180000",
+                            "cur_prc": "190000",
+                        }
+                    ],
+                },
+                headers={"cont-yn": "N"},
+            )
+        return httpx.Response(
+            200,
+            json={
+                "return_code": 0,
+                "return_msg": "정상적으로 처리되었습니다",
+                "acnt_evlt_remn_indv_tot": [
+                    {
+                        "stk_cd": "A005930",
+                        "stk_nm": "삼성전자",
+                        "rmnd_qty": "000000000000010",
+                        "pur_pric": "000000000070000",
+                        "cur_prc": "+00000075000",
+                    }
+                ],
+            },
+            headers={"cont-yn": "Y", "next-key": "next-page"},
+        )
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as http_client:
+        positions = KiwoomClient(
+            app_key="app-key",
+            secret_key="secret-key",
+            http_client=http_client,
+        ).fetch_positions()
+
+    assert len(positions) == 2
+    assert balance_requests == 2
+    assert positions[0].symbol == "005930"
+    assert positions[0].name == "삼성전자"
+    assert positions[0].quantity == 10
+    assert positions[0].average_cost == 70_000
+    assert positions[0].current_price == 75_000
+    assert positions[0].currency == Currency.KRW
+    assert positions[0].source == "kiwoom"
+
+
+def _make_repository() -> PortfolioRepository:
+    engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(engine)
+    return PortfolioRepository(sessionmaker(bind=engine)())
+
+
+class FakeConnector:
+    source = "bithumb"
+
+    def fetch_positions(self) -> list[PortfolioPositionInput]:
+        return [
+            PortfolioPositionInput(
+                symbol="BTC",
+                name="Bitcoin",
+                asset_type=AssetType.CRYPTO,
+                quantity=0.2,
+                average_cost=50_000_000,
+                current_price=60_000_000,
+                currency=Currency.KRW,
+                source="bithumb",
+                external_id="KRW-BTC",
+            )
+        ]
+
+
+def test_sync_service_replaces_only_selected_external_source():
+    repository = _make_repository()
+    repository.upsert(
+        PortfolioPositionInput(
+            symbol="AAPL",
+            name="Apple",
+            asset_type=AssetType.STOCK,
+            quantity=1,
+            average_cost=200,
+            current_price=220,
+            currency=Currency.USD,
+        )
+    )
+    repository.upsert(
+        PortfolioPositionInput(
+            symbol="ETH",
+            name="Ethereum",
+            asset_type=AssetType.CRYPTO,
+            quantity=1,
+            average_cost=3_000_000,
+            current_price=3_200_000,
+            currency=Currency.KRW,
+            source="bithumb",
+            external_id="KRW-ETH",
+        )
+    )
+
+    result = PortfolioSyncService(
+        repository=repository,
+        connectors={"bithumb": FakeConnector()},
+    ).sync(["bithumb"])
+
+    saved = repository.list_all()
+    assert result[0].source == "bithumb"
+    assert result[0].synced_positions == 1
+    assert {(item.source, item.symbol) for item in saved} == {
+        ("manual", "AAPL"),
+        ("bithumb", "BTC"),
+    }

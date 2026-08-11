@@ -1,17 +1,40 @@
+from collections.abc import Iterator
+
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy.orm import Session
 
 from app.backend.database.connection import get_db
 from app.backend.database.models import AssetPosition
+from app.backend.integrations import ReadOnlyPortfolioConnector
 from app.backend.models.portfolio import (
+    ConnectionStatus,
     PortfolioPositionInput,
     PortfolioPositionResponse,
     PortfolioSummary,
+    PortfolioSyncRequest,
+    SyncSourceResult,
 )
 from app.backend.repositories.portfolio_repository import PortfolioRepository
 from app.backend.services.portfolio_dashboard import calculate_portfolio_summary
+from app.backend.services.portfolio_settings import PortfolioSettings
+from app.backend.services.portfolio_sync import PortfolioSyncService
 
 router = APIRouter(prefix="/portfolio")
+
+
+def get_settings() -> PortfolioSettings:
+    return PortfolioSettings.from_env()
+
+
+def get_connectors() -> Iterator[dict[str, ReadOnlyPortfolioConnector]]:
+    connectors = get_settings().connectors()
+    try:
+        yield connectors
+    finally:
+        for connector in connectors.values():
+            close = getattr(connector, "close", None)
+            if callable(close):
+                close()
 
 
 def _position_input(record: AssetPosition) -> PortfolioPositionInput:
@@ -23,24 +46,57 @@ def _position_input(record: AssetPosition) -> PortfolioPositionInput:
         average_cost=record.average_cost,
         current_price=record.current_price,
         currency=record.currency,
+        source=record.source,
+        external_id=record.external_id,
+        synced_at=record.synced_at,
     )
 
 
 def _position_response(record: AssetPosition) -> PortfolioPositionResponse:
-    calculated = calculate_portfolio_summary([_position_input(record)]).positions[0]
+    position = _position_input(record)
+    calculated = calculate_portfolio_summary(
+        [position],
+        base_currency=position.currency,
+    ).positions[0]
     return calculated.model_copy(update={"id": record.id})
 
 
 @router.get("", response_model=PortfolioSummary)
-def get_portfolio(db: Session = Depends(get_db)) -> PortfolioSummary:
+def get_portfolio(
+    db: Session = Depends(get_db),
+    settings: PortfolioSettings = Depends(get_settings),
+) -> PortfolioSummary:
     records = PortfolioRepository(db).list_all()
-    summary = calculate_portfolio_summary(_position_input(record) for record in records)
-    ids = [record.id for record in records]
+    summary = calculate_portfolio_summary(
+        (_position_input(record) for record in records),
+        base_currency=settings.base_currency,
+        exchange_rates=settings.exchange_rates,
+    )
     positions = [
-        position.model_copy(update={"id": position_id})
-        for position, position_id in zip(summary.positions, ids)
+        position.model_copy(update={"id": record.id})
+        for position, record in zip(summary.positions, records)
     ]
     return summary.model_copy(update={"positions": positions})
+
+
+@router.get("/connections", response_model=list[ConnectionStatus])
+def get_connection_statuses(
+    settings: PortfolioSettings = Depends(get_settings),
+) -> list[ConnectionStatus]:
+    return settings.connection_statuses()
+
+
+@router.post("/sync", response_model=list[SyncSourceResult])
+def sync_portfolio(
+    request: PortfolioSyncRequest,
+    db: Session = Depends(get_db),
+    connectors: dict[str, ReadOnlyPortfolioConnector] = Depends(get_connectors),
+) -> list[SyncSourceResult]:
+    sources = request.sources if request.sources is not None else ["kiwoom", "bithumb"]
+    invalid = sorted(set(sources) - {"kiwoom", "bithumb"})
+    if invalid:
+        raise HTTPException(status_code=400, detail=f"Unsupported sources: {', '.join(invalid)}")
+    return PortfolioSyncService(PortfolioRepository(db), connectors).sync(sources)
 
 
 @router.post(
