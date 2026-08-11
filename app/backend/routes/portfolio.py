@@ -46,6 +46,7 @@ def _position_input(record: AssetPosition) -> PortfolioPositionInput:
         average_cost=record.average_cost,
         current_price=record.current_price,
         currency=record.currency,
+        fx_rate_to_krw=record.fx_rate_to_krw,
         source=record.source,
         external_id=record.external_id,
         synced_at=record.synced_at,

@@ -114,6 +114,32 @@ def test_calculate_portfolio_summary_reports_missing_fx_rate_without_mixing_mone
     assert summary.positions[0].market_value_base is None
 
 
+def test_calculate_portfolio_summary_uses_broker_position_fx_rate_for_krw_valuation():
+    position = PortfolioPositionInput(
+        symbol="AAPL",
+        name="Apple",
+        asset_type=AssetType.STOCK,
+        quantity=3,
+        average_cost=200,
+        current_price=220,
+        currency=Currency.USD,
+        fx_rate_to_krw=1524.5,
+        source="kiwoom",
+        external_id="US:AAPL",
+    )
+
+    summary = calculate_portfolio_summary(
+        [position],
+        base_currency=Currency.KRW,
+        exchange_rates={Currency.KRW: 1, Currency.USD: 1400},
+    )
+
+    assert summary.total_market_value == pytest.approx(3 * 220 * 1524.5)
+    assert summary.positions[0].market_value_base == pytest.approx(3 * 220 * 1524.5)
+    assert summary.exchange_rates[Currency.USD] == pytest.approx(1524.5)
+    assert summary.missing_exchange_rates == []
+
+
 def test_portfolio_position_normalizes_symbol_and_rejects_negative_values():
     position = PortfolioPositionInput(
         symbol=" btc ",

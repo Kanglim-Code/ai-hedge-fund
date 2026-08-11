@@ -25,6 +25,7 @@ class PortfolioPositionInput(BaseModel):
     average_cost: float = Field(ge=0)
     current_price: float = Field(ge=0)
     currency: Currency = Currency.USD
+    fx_rate_to_krw: Optional[float] = Field(default=None, gt=0)
     source: str = Field(default="manual", min_length=1, max_length=30, pattern=r"^[a-z0-9_-]+$")
     external_id: Optional[str] = Field(default=None, max_length=100)
     synced_at: Optional[datetime] = None

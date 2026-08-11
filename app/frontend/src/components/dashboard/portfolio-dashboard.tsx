@@ -14,6 +14,7 @@ type Currency = 'KRW' | 'USD' | 'JPY';
 interface PortfolioPosition {
   id: number; symbol: string; name: string; asset_type: AssetType; quantity: number;
   average_cost: number; current_price: number; currency: Currency; source: string;
+  fx_rate_to_krw: number | null;
   external_id: string; synced_at: string | null; market_value: number; cost_basis: number;
   unrealized_pnl: number; unrealized_pnl_percent: number | null; market_value_base: number | null;
   cost_basis_base: number | null; unrealized_pnl_base: number | null;
@@ -44,6 +45,9 @@ const formatCurrency = (value: number, currency: Currency) => new Intl.NumberFor
   style: 'currency', currency, maximumFractionDigits: currency === 'KRW' || currency === 'JPY' ? 0 : 2,
 }).format(value);
 const formatPercent = (value: number | null) => value === null ? '—' : `${value >= 0 ? '+' : ''}${value.toFixed(2)}%`;
+const formatKrwRate = (value: number) => new Intl.NumberFormat('ko-KR', {
+  style: 'currency', currency: 'KRW', minimumFractionDigits: 2, maximumFractionDigits: 2,
+}).format(value);
 
 async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, init);
@@ -92,6 +96,9 @@ export function PortfolioDashboard() {
 
   const pnlIsPositive = summary.total_unrealized_pnl >= 0;
   const configuredConnections = connections.filter(item => item.configured);
+  const kiwoomFxPosition = summary.positions.find(position =>
+    position.source === 'kiwoom' && position.currency === 'USD' && position.fx_rate_to_krw !== null,
+  );
 
   return (
     <section className="h-full overflow-auto bg-background p-6">
@@ -114,6 +121,7 @@ export function PortfolioDashboard() {
 
         <div className="flex flex-wrap items-center gap-2">
           {connections.map(connection => <ConnectionBadge key={connection.source} connection={connection} />)}
+          {kiwoomFxPosition?.fx_rate_to_krw && <Badge variant="outline" className="border-sky-500/30 text-sky-300">키움 환율 1 USD = {formatKrwRate(kiwoomFxPosition.fx_rate_to_krw)}</Badge>}
           {syncMessage && <span className="text-xs font-medium text-emerald-400">{syncMessage}</span>}
         </div>
 

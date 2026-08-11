@@ -6,11 +6,12 @@
 
 | 공급자 | 조회 내용 | 원화폐 | 제약 |
 |---|---|---|---|
-| 키움 REST | 국내주식 계좌평가 잔고 `kt00018` | KRW | 현재 커넥터는 KRX 국내주식만 지원 |
+| 키움 REST 국내 | 국내주식 계좌평가 잔고 `kt00018` | KRW | `/api/dostk/acnt` |
+| 키움 REST 미국 | 미국주식 원장잔고 `ust21070` | USD | `/api/us/acnt`, 응답의 `exch_rate` 자동 저장 |
 | 빗썸 API 2.0 | 전체 자산 `/v1/accounts`, KRW 티커 `/v1/ticker` | KRW | 보유 KRW는 현금, 코인은 KRW 평가 |
 | 수동 포지션 | 주식·코인·현금 | KRW, USD, JPY | 환율이 없는 통화는 기준통화 합계에서 제외 |
 
-키움 REST 공식 문서의 현재 국내주식 잔고 API를 기준으로 구현했습니다. 키움 해외주식의 USD/JPY 잔고는 공식 REST 지원 범위와 응답 계약이 확인되는 즉시 별도 커넥터로 추가해야 합니다. **해외주식 잔고를 국내주식 API 응답으로 추정하지 않습니다.**
+국내주식과 미국주식은 키움 공식 문서대로 서로 다른 API를 호출합니다. 미국주식 응답의 USD 원금액을 보존하면서 `exch_rate`, `evlt_amt_krw` 등 키움의 KRW 평가 정보를 이용합니다. 별도의 환율 조회 `ust31301`(`/api/us/exchange`)도 제공되지만 실제 환전용 매수·매도 적용환율이므로, 보유자산 평가는 원장잔고 응답의 종목별 `exch_rate`를 우선 사용합니다.
 
 - 키움 REST API: https://openapi.kiwoom.com/
 - 빗썸 전체 자산 조회: https://apidocs.bithumb.com/v2.1.0/reference/전체-자산-조회
@@ -40,7 +41,7 @@ cp .env.example .env
 
 ```dotenv
 PORTFOLIO_BASE_CURRENCY=KRW
-FX_USD_KRW=<1 USD의 KRW 환율>
+FX_USD_KRW=<수동·비키움 USD 포지션에 사용할 선택적 예비 환율>
 FX_JPY_KRW=<1 JPY의 KRW 환율>
 
 KIWOOM_APP_KEY=<로컬에서 입력>
@@ -54,7 +55,9 @@ BITHUMB_SECRET_KEY=<로컬에서 입력>
 - 실제 키를 채팅, 이슈, 로그 또는 Git에 붙여 넣지 마세요.
 - `.env`는 `.gitignore`에 포함돼 있습니다.
 - `VITE_` 환경변수에 Secret을 넣지 마세요. 금융 API 호출은 백엔드에서만 수행합니다.
-- 환율은 하드코딩하지 않습니다. 설정되지 않은 USD/JPY는 원화폐 합계만 표시하고 KRW 통합 합계에서 제외해 잘못된 단순 합산을 방지합니다.
+- 키움 미국주식은 동기화 시 키움 응답의 환율을 자동 저장하므로 `FX_USD_KRW` 없이도 KRW로 환산됩니다.
+- `FX_USD_KRW`는 수동 USD 포지션 등 키움 환율이 없는 데이터의 예비 환율입니다.
+- JPY는 현재 키움 미국주식 API 범위에 포함되지 않으므로 `FX_JPY_KRW`가 없으면 원화폐 합계만 표시하고 KRW 통합 합계에서 제외합니다.
 
 ## 3. DB 마이그레이션과 실행
 
@@ -73,7 +76,7 @@ cd app/backend
 ../../.venv/Scripts/python.exe -m alembic upgrade head
 ```
 
-현재 개발 DB에는 위 절차를 적용했으며 revision `f7a90b1c3d4e`가 반영돼 있습니다. 새 빈 DB나 revision이 이미 있는 DB에는 임의로 `stamp`하지 마세요.
+현재 개발 DB에는 위 절차를 적용했으며 최신 revision `f8b01c2d4e5f`까지 반영합니다. 새 빈 DB나 revision이 이미 있는 DB에는 임의로 `stamp`하지 마세요.
 
 별도 터미널에서:
 
@@ -102,6 +105,6 @@ npm run dev -- --host 127.0.0.1 --port 5173
 
 - 포지션의 `quantity`, `average_cost`, `current_price`, `market_value`는 원화폐를 그대로 보존합니다.
 - `market_value_base` 등 기준통화 환산값은 별도로 계산합니다.
-- 현재 지원 통화 enum은 `KRW`, `USD`, `JPY`입니다.
+- 현재 지원 통화 enum은 `KRW`, `USD`, `JPY`이며 키움 국내·미국 계좌는 각각 KRW·USD로 자동 분리됩니다.
 - 시장(`KRX`, 향후 `NASDAQ`/`NYSE`/`TSE`)과 통화를 별도 식별자로 유지할 수 있도록 외부 ID를 공급자 시장 코드와 결합합니다.
 - 향후 일본주식 커넥터는 JPY 원화폐를 보존하고 `FX_JPY_KRW`로 KRW 기준 통합 금액을 계산합니다.

@@ -27,6 +27,7 @@ const summary = {
       average_cost: 100,
       current_price: 120,
       currency: 'USD',
+      fx_rate_to_krw: 1524.5,
       source: 'kiwoom',
       external_id: 'NASDAQ:AAPL',
       synced_at: '2026-08-11T06:00:00Z',
@@ -94,6 +95,7 @@ describe('PortfolioDashboard', () => {
     expect(screen.getAllByText('코인')).not.toHaveLength(0);
     expect(screen.getByText('키움 연결됨')).toBeInTheDocument();
     expect(screen.getByText('빗썸 연결됨')).toBeInTheDocument();
+    expect(screen.getByText('키움 환율 1 USD = ₩1,524.50')).toBeInTheDocument();
   });
 
   it('requests a read-only account sync and reloads the portfolio', async () => {

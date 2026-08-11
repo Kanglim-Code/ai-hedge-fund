@@ -128,6 +128,7 @@ class AssetPosition(Base):
     average_cost = Column(Float, nullable=False)
     current_price = Column(Float, nullable=False)
     currency = Column(String(3), nullable=False, default="USD")
+    fx_rate_to_krw = Column(Float, nullable=True)
     source = Column(String(30), nullable=False, default="manual", index=True)
     external_id = Column(String(100), nullable=False)
     synced_at = Column(DateTime(timezone=True), nullable=True)

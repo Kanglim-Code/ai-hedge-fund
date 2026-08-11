@@ -56,3 +56,25 @@ def test_delete_position_returns_whether_a_position_existed():
     assert repository.delete(position.id) is True
     assert repository.delete(position.id) is False
     assert repository.list_all() == []
+
+
+def test_repository_persists_kiwoom_exchange_rate_with_us_position():
+    repository = make_repository()
+
+    saved = repository.upsert(
+        PortfolioPositionInput(
+            symbol="AAPL",
+            name="Apple",
+            asset_type=AssetType.STOCK,
+            quantity=3,
+            average_cost=200,
+            current_price=220,
+            currency="USD",
+            fx_rate_to_krw=1524.5,
+            source="kiwoom",
+            external_id="US:AAPL",
+        )
+    )
+
+    assert saved.fx_rate_to_krw == 1524.5
+    assert repository.list_all()[0].fx_rate_to_krw == 1524.5

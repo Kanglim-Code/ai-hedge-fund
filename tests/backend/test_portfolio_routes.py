@@ -92,7 +92,7 @@ def test_connections_report_configuration_without_exposing_secrets(monkeypatch):
     assert [item["source"] for item in payload] == ["kiwoom", "bithumb"]
     assert all(item["configured"] for item in payload)
     assert "kiwoom-secret" not in response.text
-    assert payload[0]["supported_currencies"] == ["KRW"]
+    assert payload[0]["supported_currencies"] == ["KRW", "USD"]
 
 
 class RouteFakeConnector:
@@ -127,3 +127,39 @@ def test_sync_endpoint_uses_read_only_connector_and_updates_portfolio():
     summary = client.get("/portfolio").json()
     assert summary["base_currency"] == "KRW"
     assert summary["positions"][0]["source"] == "bithumb"
+
+
+class RouteFakeKiwoomConnector:
+    source = "kiwoom"
+
+    def fetch_positions(self):
+        return [
+            PortfolioPositionInput(
+                symbol="AAPL",
+                name="Apple",
+                asset_type=AssetType.STOCK,
+                quantity=3,
+                average_cost=200,
+                current_price=220,
+                currency=Currency.USD,
+                fx_rate_to_krw=1524.5,
+                source="kiwoom",
+                external_id="US:AAPL",
+            )
+        ]
+
+
+def test_kiwoom_us_sync_persists_broker_fx_and_converts_to_krw(monkeypatch):
+    monkeypatch.setenv("PORTFOLIO_BASE_CURRENCY", "KRW")
+    monkeypatch.delenv("FX_USD_KRW", raising=False)
+    client = make_client()
+    client.app.dependency_overrides[get_connectors] = lambda: {
+        "kiwoom": RouteFakeKiwoomConnector()
+    }
+
+    assert client.post("/portfolio/sync", json={"sources": ["kiwoom"]}).status_code == 200
+    summary = client.get("/portfolio").json()
+
+    assert summary["total_market_value"] == 3 * 220 * 1524.5
+    assert summary["exchange_rates"]["USD"] == 1524.5
+    assert summary["positions"][0]["fx_rate_to_krw"] == 1524.5

@@ -88,6 +88,32 @@ def test_kiwoom_client_issues_read_only_balance_request_and_maps_domestic_stock(
                 json={"token": "access-token", "token_type": "Bearer", "expires_dt": "20991231235959"},
             )
 
+        if request.url.path == "/api/us/acnt":
+            assert request.headers["authorization"] == "Bearer access-token"
+            assert request.headers["api-id"] == "ust21070"
+            assert json.loads(request.content) == {"stex_tp": "", "stk_cd": ""}
+            return httpx.Response(
+                200,
+                json={
+                    "crnc_code": "USD",
+                    "result_list": [
+                        {
+                            "stex_nm": "NASDAQ",
+                            "crnc_code": "USD",
+                            "stk_cd": "AAPL",
+                            "frgn_stk_nm": "애플",
+                            "poss_qty": "3",
+                            "frgn_stk_book_uv": "200.00",
+                            "now_pric": "220.00",
+                            "exch_rate": "1524.50",
+                            "evlt_amt_krw": "1006170",
+                        }
+                    ],
+                    "return_code": 0,
+                },
+                headers={"cont-yn": "N"},
+            )
+
         assert request.url.path == "/api/dostk/acnt"
         balance_requests += 1
         assert request.headers["authorization"] == "Bearer access-token"
@@ -137,7 +163,7 @@ def test_kiwoom_client_issues_read_only_balance_request_and_maps_domestic_stock(
             http_client=http_client,
         ).fetch_positions()
 
-    assert len(positions) == 2
+    assert len(positions) == 3
     assert balance_requests == 2
     assert positions[0].symbol == "005930"
     assert positions[0].name == "삼성전자"
@@ -146,6 +172,13 @@ def test_kiwoom_client_issues_read_only_balance_request_and_maps_domestic_stock(
     assert positions[0].current_price == 75_000
     assert positions[0].currency == Currency.KRW
     assert positions[0].source == "kiwoom"
+    assert positions[2].symbol == "AAPL"
+    assert positions[2].quantity == 3
+    assert positions[2].currency == Currency.USD
+    assert positions[2].average_cost == 200
+    assert positions[2].current_price == 220
+    assert positions[2].fx_rate_to_krw == 1524.5
+    assert positions[2].external_id == "US:AAPL"
 
 
 def _make_repository() -> PortfolioRepository:

@@ -57,8 +57,8 @@ class PortfolioSettings:
             ConnectionStatus(
                 source="kiwoom",
                 configured=bool(self.kiwoom_app_key and self.kiwoom_secret_key),
-                supported_currencies=[Currency.KRW],
-                note="키움 REST의 국내주식(KRX) 잔고 조회 전용입니다. 해외주식 REST 지원은 공식 API 제공 범위를 확인해 확장합니다.",
+                supported_currencies=[Currency.KRW, Currency.USD],
+                note="키움 REST의 국내주식(KRX)과 미국주식 잔고를 조회하고 미국주식 응답 환율로 KRW 평가액을 계산합니다.",
             ),
             ConnectionStatus(
                 source="bithumb",

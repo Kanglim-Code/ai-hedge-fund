@@ -16,8 +16,13 @@ def calculate_portfolio_summary(
     base_currency: Currency = Currency.USD,
     exchange_rates: Mapping[Currency, float] | None = None,
 ) -> PortfolioSummary:
+    position_list = list(positions)
     rates = dict(exchange_rates or {})
     rates[base_currency] = 1.0
+    if base_currency == Currency.KRW:
+        for position in position_list:
+            if position.fx_rate_to_krw is not None:
+                rates[position.currency] = position.fx_rate_to_krw
     enriched_positions: list[PortfolioPositionResponse] = []
     allocation_values: dict[AssetType, float] = defaultdict(float)
     totals_by_currency: dict[Currency, CurrencyTotals] = {}
@@ -25,7 +30,7 @@ def calculate_portfolio_summary(
     total_market_value = 0.0
     total_cost_basis = 0.0
 
-    for position in positions:
+    for position in position_list:
         market_value = position.quantity * position.current_price
         cost_basis = position.quantity * position.average_cost
         unrealized_pnl = market_value - cost_basis
@@ -36,7 +41,11 @@ def calculate_portfolio_summary(
         native_totals.cost_basis += cost_basis
         native_totals.unrealized_pnl += unrealized_pnl
 
-        rate = rates.get(position.currency)
+        rate = (
+            position.fx_rate_to_krw
+            if base_currency == Currency.KRW and position.fx_rate_to_krw is not None
+            else rates.get(position.currency)
+        )
         if rate is None:
             missing_rates.add(position.currency)
             market_value_base = None
