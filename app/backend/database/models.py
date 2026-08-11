@@ -1,4 +1,4 @@
-from sqlalchemy import Column, Integer, String, DateTime, Text, Boolean, JSON, ForeignKey
+from sqlalchemy import Boolean, Column, DateTime, Float, ForeignKey, Integer, JSON, String, Text, UniqueConstraint
 from sqlalchemy.sql import func
 from .connection import Base
 
@@ -110,6 +110,26 @@ class ApiKey(Base):
     # Optional metadata
     description = Column(Text, nullable=True)  # Human-readable description
     last_used = Column(DateTime(timezone=True), nullable=True)  # Track usage
+
+
+class AssetPosition(Base):
+    """A persisted stock or crypto holding shown in the unified dashboard."""
+
+    __tablename__ = "asset_positions"
+    __table_args__ = (
+        UniqueConstraint("symbol", "asset_type", name="uq_asset_position_symbol_type"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    symbol = Column(String(30), nullable=False, index=True)
+    name = Column(String(200), nullable=False)
+    asset_type = Column(String(20), nullable=False, index=True)
+    quantity = Column(Float, nullable=False)
+    average_cost = Column(Float, nullable=False)
+    current_price = Column(Float, nullable=False)
+    currency = Column(String(3), nullable=False, default="USD")
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+    updated_at = Column(DateTime(timezone=True), onupdate=func.now())
 
 
  

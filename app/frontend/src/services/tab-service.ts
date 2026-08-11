@@ -1,13 +1,14 @@
 import { Settings } from '@/components/settings/settings';
+import { PortfolioDashboard } from '@/components/dashboard/portfolio-dashboard';
 import { FlowTabContent } from '@/components/tabs/flow-tab-content';
 import { Flow } from '@/types/flow';
 import { ReactNode, createElement } from 'react';
 
 export interface TabData {
-  type: 'flow' | 'settings';
+  type: 'flow' | 'settings' | 'dashboard';
   title: string;
   flow?: Flow;
-  metadata?: Record<string, any>;
+  metadata?: Record<string, unknown>;
 }
 
 export class TabService {
@@ -21,6 +22,9 @@ export class TabService {
       
       case 'settings':
         return createElement(Settings);
+
+      case 'dashboard':
+        return createElement(PortfolioDashboard);
       
       default:
         throw new Error(`Unsupported tab type: ${tabData.type}`);
@@ -44,6 +48,14 @@ export class TabService {
     };
   }
 
+  static createDashboardTab(): TabData & { content: ReactNode } {
+    return {
+      type: 'dashboard',
+      title: '통합 자산',
+      content: TabService.createTabContent({ type: 'dashboard', title: '통합 자산' }),
+    };
+  }
+
   // Restore tab content for persisted tabs (used when loading from localStorage)
   static restoreTabContent(tabData: TabData): ReactNode {
     return TabService.createTabContent(tabData);
@@ -60,6 +72,9 @@ export class TabService {
       
       case 'settings':
         return TabService.createSettingsTab();
+
+      case 'dashboard':
+        return TabService.createDashboardTab();
       
       default:
         throw new Error(`Cannot restore unsupported tab type: ${savedTab.type}`);
