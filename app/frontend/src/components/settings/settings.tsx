@@ -1,8 +1,8 @@
 import { cn } from '@/lib/utils';
 import { CubeIcon } from '@radix-ui/react-icons';
-import { Key, Palette } from 'lucide-react';
+import { Key, Palette, ShieldCheck } from 'lucide-react';
 import { useState } from 'react';
-import { ApiKeysSettings, Models } from './';
+import { ApiKeysSettings, Models, SecuritySettings } from './';
 import { ThemeSettings } from './appearance';
 
 interface SettingsProps {
@@ -20,6 +20,12 @@ export function Settings({ className }: SettingsProps) {
   const [selectedSection, setSelectedSection] = useState('api');
 
   const navigationItems: SettingsNavItem[] = [
+    {
+      id: 'security',
+      label: 'Security',
+      icon: ShieldCheck,
+      description: 'Change dashboard password',
+    },
     {
       id: 'api',
       label: 'API Keys',
@@ -42,6 +48,8 @@ export function Settings({ className }: SettingsProps) {
 
   const renderContent = () => {
     switch (selectedSection) {
+      case 'security':
+        return <SecuritySettings />;
       case 'models':
         return <Models />;
       case 'theme':

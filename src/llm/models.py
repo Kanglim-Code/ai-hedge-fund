@@ -8,6 +8,7 @@ from langchain_xai import ChatXAI
 from langchain_openai import ChatOpenAI, AzureChatOpenAI
 from langchain_gigachat import GigaChat
 from langchain_ollama import ChatOllama
+from src.llm.copilot_cli import CopilotCLIChatModel
 from enum import Enum
 from pydantic import BaseModel
 from typing import Tuple, List
@@ -31,6 +32,7 @@ class ModelProvider(str, Enum):
     GIGACHAT = "GigaChat"
     AZURE_OPENAI = "Azure OpenAI"
     XAI = "xAI"
+    COPILOT_CLI = "GitHub Copilot CLI"
 
 
 class LLMModel(BaseModel):
@@ -85,6 +87,9 @@ class LLMModel(BaseModel):
         """Check if the model is an Ollama model"""
         return self.provider == ModelProvider.OLLAMA
 
+    def is_copilot_cli(self) -> bool:
+        return self.provider == ModelProvider.COPILOT_CLI
+
 
 # Load models from JSON file
 def load_models_from_json(json_path: str) -> List[LLMModel]:
@@ -113,6 +118,11 @@ ollama_models_json_path = current_dir / "ollama_models.json"
 
 # Load available models from JSON
 AVAILABLE_MODELS = load_models_from_json(str(models_json_path))
+AVAILABLE_MODELS.append(LLMModel(
+    display_name="GitHub Copilot CLI",
+    model_name="copilot-cli",
+    provider=ModelProvider.COPILOT_CLI,
+))
 
 # Load Ollama models from JSON
 OLLAMA_MODELS = load_models_from_json(str(ollama_models_json_path))
@@ -148,7 +158,11 @@ def get_models_list():
     ]
 
 
-def get_model(model_name: str, model_provider: ModelProvider, api_keys: dict = None) -> ChatOpenAI | ChatGroq | ChatOllama | GigaChat | None:
+def get_model(model_name: str, model_provider: ModelProvider, api_keys: dict = None) -> ChatOpenAI | ChatGroq | ChatOllama | GigaChat | CopilotCLIChatModel | None:
+    if isinstance(model_provider, str):
+        model_provider = ModelProvider(model_provider)
+    if model_provider == ModelProvider.COPILOT_CLI:
+        return CopilotCLIChatModel(model=model_name)
     if model_provider == ModelProvider.GROQ:
         api_key = (api_keys or {}).get("GROQ_API_KEY") or os.getenv("GROQ_API_KEY")
         if not api_key:

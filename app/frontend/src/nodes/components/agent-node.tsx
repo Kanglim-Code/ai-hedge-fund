@@ -47,6 +47,8 @@ export function AgentNode({
       try {
         const models = await getModels();
         setAvailableModels(models);
+        const copilot = models.find(model => model.model_name === 'copilot-cli');
+        if (!selectedModel && copilot) setSelectedModel(copilot);
       } catch (error) {
         console.error('Failed to load models:', error);
         // Keep empty array as fallback
@@ -54,7 +56,7 @@ export function AgentNode({
     };
     
     loadModels();
-  }, [setAvailableModels]);
+  }, [selectedModel, setAvailableModels, setSelectedModel]);
 
   // Update the node context when the model changes
   useEffect(() => {

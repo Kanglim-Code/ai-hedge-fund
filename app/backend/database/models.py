@@ -136,4 +136,24 @@ class AssetPosition(Base):
     updated_at = Column(DateTime(timezone=True), onupdate=func.now())
 
 
- 
+class PortfolioUpdateJob(Base):
+    """Durable request claimed by the outbound-only local refresh agent."""
+
+    __tablename__ = "portfolio_update_jobs"
+
+    id = Column(Integer, primary_key=True)
+    status = Column(String(20), nullable=False, default="pending", index=True)
+    requested_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    started_at = Column(DateTime(timezone=True), nullable=True)
+    completed_at = Column(DateTime(timezone=True), nullable=True)
+    error = Column(String(1000), nullable=True)
+
+
+class PortfolioPublication(Base):
+    """The last good advisory paired with the currently published positions."""
+
+    __tablename__ = "portfolio_publications"
+
+    id = Column(Integer, primary_key=True, default=1)
+    advisory = Column(JSON, nullable=False)
+    published_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())

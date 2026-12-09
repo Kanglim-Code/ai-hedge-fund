@@ -80,9 +80,13 @@ describe('PortfolioDashboard', () => {
   it('shows one unified overview for stock and crypto holdings with connection state', async () => {
     vi.stubGlobal(
       'fetch',
-      vi.fn((input: RequestInfo | URL) =>
-        String(input).endsWith('/connections') ? response(connections) : response(summary),
-      ),
+      vi.fn((input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith('/connections')) return response(connections);
+        if (url.endsWith('/update-status')) return response({ latest_job: null, published_at: null });
+        if (url.endsWith('/advisory')) return Promise.resolve({ ok: false, status: 404, json: async () => ({}) });
+        return response(summary);
+      }),
     );
 
     render(<PortfolioDashboard />);
@@ -98,25 +102,44 @@ describe('PortfolioDashboard', () => {
     expect(screen.getByText('키움 환율 1 USD = ₩1,524.50')).toBeInTheDocument();
   });
 
-  it('requests a read-only account sync and reloads the portfolio', async () => {
-    const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
-      if (init?.method === 'POST') {
-        return response([{ source: 'bithumb', status: 'success', synced_positions: 2 }]);
-      }
-      return String(input).endsWith('/connections') ? response(connections) : response(summary);
+  it('loads the last published Copilot advisory after a page reload', async () => {
+    const advisory = { evidence: [{ symbol: 'AAPL' }], summary: { overall_view: '중립', priority_actions: ['검토'], risk_notes: [], position_views: { AAPL: '보유' }, disclaimer: '참고용' } };
+    const fetchMock = vi.fn((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith('/portfolio/advisory')) return response(advisory);
+      if (url.endsWith('/portfolio/update-status')) return response({ latest_job: { id: 1, status: 'completed' }, published_at: '2026-12-09T01:00:00Z' });
+      if (url.endsWith('/connections')) return response(connections);
+      return response(summary);
     });
     vi.stubGlobal('fetch', fetchMock);
     render(<PortfolioDashboard />);
 
-    await screen.findByText('계좌 동기화');
-    fireEvent.click(screen.getByText('계좌 동기화'));
+    expect(await screen.findByText('Copilot 종합 의견')).toBeInTheDocument();
+    expect(screen.getByText('중립')).toBeInTheDocument();
+    expect(screen.getByText(/마지막 업데이트/)).toBeInTheDocument();
+  });
 
-    await waitFor(() =>
-      expect(fetchMock).toHaveBeenCalledWith(
-        expect.stringMatching(/\/portfolio\/sync$/),
-        expect.objectContaining({ method: 'POST' }),
-      ),
-    );
-    expect(await screen.findByText('동기화 완료')).toBeInTheDocument();
+  it('queues one local PC update instead of calling broker APIs on the server', async () => {
+    const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith('/portfolio/update-requests') && init?.method === 'POST') {
+        return Promise.resolve({ ok: true, status: 202, json: async () => ({ id: 7, status: 'pending' }) });
+      }
+      if (url.endsWith('/portfolio/update-status')) return response({ latest_job: null, published_at: null });
+      if (url.endsWith('/portfolio/advisory')) return Promise.resolve({ ok: false, status: 404, json: async () => ({}) });
+      if (url.endsWith('/connections')) return response(connections);
+      return response(summary);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    render(<PortfolioDashboard />);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Update' }));
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(
+      expect.stringMatching(/\/portfolio\/update-requests$/),
+      expect.objectContaining({ method: 'POST', credentials: 'include' }),
+    ));
+    expect(await screen.findByText(/로컬 PC 업데이트 요청 대기/)).toBeInTheDocument();
+    expect(fetchMock).not.toHaveBeenCalledWith(expect.stringMatching(/\/portfolio\/sync$/), expect.anything());
   });
 });

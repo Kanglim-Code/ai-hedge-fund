@@ -199,7 +199,13 @@ class OllamaService:
         shell = system == "windows"
         
         try:
-            result = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, shell=shell)
+            result = subprocess.run(
+                command,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                shell=shell,
+                check=False,
+            )
             return result.returncode == 0
         except Exception:
             return False

@@ -6,7 +6,8 @@ from pathlib import Path
 
 # Get the backend directory path
 BACKEND_DIR = Path(__file__).parent.parent
-DATABASE_PATH = BACKEND_DIR / "hedge_fund.db"
+DATABASE_PATH = Path(os.getenv("AI_FINANCE_DATABASE_PATH", str(BACKEND_DIR / "hedge_fund.db"))).expanduser()
+DATABASE_PATH.parent.mkdir(parents=True, exist_ok=True)
 
 # Database configuration - use absolute path
 DATABASE_URL = f"sqlite:///{DATABASE_PATH}"

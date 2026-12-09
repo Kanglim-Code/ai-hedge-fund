@@ -163,3 +163,21 @@ def test_kiwoom_us_sync_persists_broker_fx_and_converts_to_krw(monkeypatch):
     assert summary["total_market_value"] == 3 * 220 * 1524.5
     assert summary["exchange_rates"]["USD"] == 1524.5
     assert summary["positions"][0]["fx_rate_to_krw"] == 1524.5
+
+
+def test_advisory_endpoint_analyzes_saved_kiwoom_stocks(monkeypatch):
+    client = make_client()
+    created = client.post('/portfolio/positions', json={
+        'symbol': '005930', 'name': '삼성전자', 'asset_type': 'stock', 'quantity': 2,
+        'average_cost': 70000, 'current_price': 75000, 'currency': 'KRW',
+        'source': 'kiwoom', 'external_id': 'KRX:005930',
+    })
+    assert created.status_code == 201
+    monkeypatch.setattr('app.backend.routes.portfolio.build_advisory_report', lambda positions, settings: {
+        'evidence': [{'symbol': positions[0].symbol}], 'summary': {'overall_view': '중립'}
+    })
+
+    response = client.post('/portfolio/analyze')
+
+    assert response.status_code == 200
+    assert response.json()['evidence'][0]['symbol'] == '005930'

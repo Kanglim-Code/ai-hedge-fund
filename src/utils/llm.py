@@ -48,8 +48,9 @@ def call_llm(
     model_info = get_model_info(model_name, model_provider)
     llm = get_model(model_name, model_provider, api_keys)
 
-    # For non-JSON support models, we can use structured output
-    if not (model_info and not model_info.has_json_mode()):
+    # CLI/non-JSON models must return JSON in plain text; cloud JSON-mode models
+    # can use LangChain's structured-output wrapper.
+    if not (model_info and (not model_info.has_json_mode() or model_info.is_copilot_cli())):
         llm = llm.with_structured_output(
             pydantic_model,
             method="json_mode",
@@ -62,7 +63,7 @@ def call_llm(
             result = llm.invoke(prompt)
 
             # For non-JSON support models, we need to extract and parse the JSON manually
-            if model_info and not model_info.has_json_mode():
+            if model_info and (not model_info.has_json_mode() or model_info.is_copilot_cli()):
                 parsed_result = extract_json_from_response(result.content)
                 if parsed_result:
                     return pydantic_model(**parsed_result)

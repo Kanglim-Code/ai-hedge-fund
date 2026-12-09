@@ -3,6 +3,7 @@ from typing import Any
 import httpx
 
 from app.backend.models.portfolio import AssetType, Currency, PortfolioPositionInput
+from src.data.models import Price
 
 
 class KiwoomClient:
@@ -50,6 +51,77 @@ class KiwoomClient:
     def fetch_positions(self) -> list[PortfolioPositionInput]:
         token = self._access_token()
         return self._fetch_domestic_positions(token) + self._fetch_us_positions(token)
+
+    def fetch_daily_prices(
+        self, symbol: str, currency: str, start_date: str, end_date: str
+    ) -> list[Price]:
+        token = self._access_token()
+        if str(currency).upper() == "KRW":
+            path, api_id = "/api/dostk/chart", "ka10081"
+            body = {"stk_cd": symbol, "base_dt": end_date.replace("-", ""), "upd_stkpc_tp": "1"}
+            list_key, volume_key = "stk_dt_pole_chart_qry", "trde_qty"
+        else:
+            path, api_id = "/api/us/chart", "usa06012"
+            body = {
+                "stex_tp": "ND", "stk_cd": symbol,
+                "strt_dt": start_date.replace("-", ""), "upd_stkpc_tp": "1", "exrt_appl_tp": "0",
+            }
+            list_key, volume_key = "result_list", "acc_trde_qty"
+        exchanges = [body.get("stex_tp")] if str(currency).upper() == "KRW" else ["ND", "NY", "NA"]
+        payload = {}
+        for exchange in exchanges:
+            if exchange:
+                body["stex_tp"] = exchange
+            response = self.http_client.post(
+                f"{self.base_url}{path}",
+                headers={
+                    "Content-Type": "application/json;charset=UTF-8", "authorization": f"Bearer {token}",
+                    "api-id": api_id, "cont-yn": "N", "next-key": "",
+                },
+                json=body,
+            )
+            response.raise_for_status()
+            payload = response.json()
+            code = str(payload.get("return_code", ""))
+            message = str(payload.get("return_msg", ""))
+            if str(currency).upper() != "KRW" and (code.lstrip("-") == "1903" or "1903:" in message):
+                continue
+            _raise_kiwoom_error(payload, "daily price")
+            if payload.get(list_key):
+                break
+        start, end = start_date.replace("-", ""), end_date.replace("-", "")
+        prices = [
+            Price(
+                open=_number(item.get("open_pric")), close=_number(item.get("cur_prc")),
+                high=_number(item.get("high_pric")), low=_number(item.get("low_pric")),
+                volume=int(_number(item.get(volume_key))),
+                time=f"{item['dt'][:4]}-{item['dt'][4:6]}-{item['dt'][6:8]}",
+            )
+            for item in payload.get(list_key, []) if start <= str(item.get("dt", "")) <= end
+        ]
+        return sorted(prices, key=lambda price: price.time)
+
+    def fetch_basic_metrics(self, symbol: str, currency: str) -> dict[str, float | None]:
+        if str(currency).upper() != "KRW":
+            return {}
+        response = self.http_client.post(
+            f"{self.base_url}/api/dostk/stkinfo",
+            headers={
+                "Content-Type": "application/json;charset=UTF-8",
+                "authorization": f"Bearer {self._access_token()}", "api-id": "ka10001",
+                "cont-yn": "N", "next-key": "",
+            },
+            json={"stk_cd": symbol},
+        )
+        response.raise_for_status()
+        payload = response.json()
+        _raise_kiwoom_error(payload, "basic metrics")
+        fields = {
+            "price_to_earnings_ratio": "per", "price_to_book_ratio": "pbr",
+            "earnings_per_share": "eps", "return_on_equity": "roe", "book_value_per_share": "bps",
+            "revenue": "sale_amt", "operating_income": "bus_pro", "net_income": "cup_nga",
+        }
+        return {name: _optional_number(payload.get(field)) for name, field in fields.items()}
 
     def _fetch_domestic_positions(self, token: str) -> list[PortfolioPositionInput]:
         positions: list[PortfolioPositionInput] = []
@@ -172,6 +244,21 @@ def _number(value: Any) -> float:
 def _optional_positive_number(value: Any) -> float | None:
     number = _number(value)
     return number if number > 0 else None
+
+
+def _optional_number(value: Any) -> float | None:
+    if value in (None, "", "-"):
+        return None
+    try:
+        return float(str(value).replace(",", "").replace("%", ""))
+    except ValueError:
+        return None
+
+
+def _raise_kiwoom_error(payload: dict, operation: str) -> None:
+    code = payload.get("return_code")
+    if code not in (None, 0, "0"):
+        raise RuntimeError(f"Kiwoom {operation} request failed: {payload.get('return_msg', code)}")
 
 
 def _normalize_stock_code(value: Any) -> str:

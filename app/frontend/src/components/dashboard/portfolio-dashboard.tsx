@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Bitcoin, BriefcaseBusiness, CircleDollarSign, DatabaseZap, RefreshCw, TrendingDown, TrendingUp } from 'lucide-react';
+import { Bitcoin, BriefcaseBusiness, CircleDollarSign, CloudUpload, RefreshCw, TrendingDown, TrendingUp } from 'lucide-react';
 
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -7,7 +7,8 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { cn } from '@/lib/utils';
 
-const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000';
+
+const API_BASE_URL = import.meta.env.VITE_API_URL || '';
 type AssetType = 'stock' | 'crypto' | 'cash';
 type Currency = 'KRW' | 'USD' | 'JPY';
 
@@ -31,7 +32,9 @@ interface ConnectionStatus {
   source: string; configured: boolean; read_only: boolean;
   supported_currencies: Currency[]; note: string | null;
 }
-interface SyncResult { source: string; status: string; synced_positions: number; message?: string | null; }
+type AdvisoryReport = { evidence: Array<{ symbol: string }>; summary: { overall_view: string; priority_actions?: string[]; risk_notes?: string[]; position_views?: Record<string, string>; disclaimer?: string } };
+type UpdateJob = { id: number; status: 'pending' | 'running' | 'completed' | 'failed'; requested_at?: string; started_at?: string | null; completed_at?: string | null; error?: string | null };
+type UpdateStatus = { latest_job: UpdateJob | null; published_at: string | null };
 
 const EMPTY_SUMMARY: PortfolioSummary = {
   base_currency: 'KRW', exchange_rates: { KRW: 1 }, missing_exchange_rates: [],
@@ -50,7 +53,7 @@ const formatKrwRate = (value: number) => new Intl.NumberFormat('ko-KR', {
 }).format(value);
 
 async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(url, init);
+  const response = await fetch(url, { ...init, credentials: 'include' });
   if (!response.ok) throw new Error(`요청에 실패했습니다 (${response.status})`);
   return response.json() as Promise<T>;
 }
@@ -59,18 +62,22 @@ export function PortfolioDashboard() {
   const [summary, setSummary] = useState<PortfolioSummary>(EMPTY_SUMMARY);
   const [connections, setConnections] = useState<ConnectionStatus[]>([]);
   const [isLoading, setIsLoading] = useState(true);
-  const [isSyncing, setIsSyncing] = useState(false);
+  const [isRequestingUpdate, setIsRequestingUpdate] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [syncMessage, setSyncMessage] = useState<string | null>(null);
+  const [advisoryReport, setAdvisoryReport] = useState<AdvisoryReport | null>(null);
+  const [updateStatus, setUpdateStatus] = useState<UpdateStatus>({ latest_job: null, published_at: null });
 
   const loadDashboard = useCallback(async () => {
     setIsLoading(true); setError(null);
     try {
-      const [portfolio, statuses] = await Promise.all([
+      const [portfolio, statuses, publication, advisory] = await Promise.all([
         fetchJson<PortfolioSummary>(`${API_BASE_URL}/portfolio`),
         fetchJson<ConnectionStatus[]>(`${API_BASE_URL}/portfolio/connections`),
+        fetchJson<UpdateStatus>(`${API_BASE_URL}/portfolio/update-status`),
+        fetchJson<AdvisoryReport>(`${API_BASE_URL}/portfolio/advisory`).catch(() => null),
       ]);
-      setSummary(portfolio); setConnections(statuses);
+      setSummary(portfolio); setConnections(statuses); setUpdateStatus(publication); setAdvisoryReport(advisory);
     } catch (loadError) {
       setError(loadError instanceof Error ? loadError.message : '알 수 없는 오류가 발생했습니다.');
     } finally { setIsLoading(false); }
@@ -78,24 +85,27 @@ export function PortfolioDashboard() {
 
   useEffect(() => { void loadDashboard(); }, [loadDashboard]);
 
-  const syncAccounts = async () => {
-    setIsSyncing(true); setError(null); setSyncMessage(null);
+  useEffect(() => {
+    const state = updateStatus.latest_job?.status;
+    if (state !== 'pending' && state !== 'running') return;
+    const timer = window.setInterval(() => { void loadDashboard(); }, 5000);
+    return () => window.clearInterval(timer);
+  }, [loadDashboard, updateStatus.latest_job?.status]);
+
+  const requestUpdate = async () => {
+    setIsRequestingUpdate(true); setError(null); setSyncMessage(null);
     try {
-      const results = await fetchJson<SyncResult[]>(`${API_BASE_URL}/portfolio/sync`, {
+      const job = await fetchJson<UpdateJob>(`${API_BASE_URL}/portfolio/update-requests`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ sources: connections.filter(item => item.configured).map(item => item.source) }),
       });
-      const failures = results.filter(item => item.status !== 'success');
-      if (failures.length) throw new Error(failures.map(item => `${SOURCE_LABELS[item.source] ?? item.source}: ${item.message ?? item.status}`).join(', '));
-      setSyncMessage('동기화 완료');
-      await loadDashboard();
-    } catch (syncError) {
-      setError(syncError instanceof Error ? syncError.message : '동기화 중 오류가 발생했습니다.');
-    } finally { setIsSyncing(false); }
+      setUpdateStatus(current => ({ ...current, latest_job: job }));
+    } catch (updateError) {
+      setError(updateError instanceof Error ? updateError.message : '업데이트 요청에 실패했습니다.');
+    } finally { setIsRequestingUpdate(false); }
   };
 
   const pnlIsPositive = summary.total_unrealized_pnl >= 0;
-  const configuredConnections = connections.filter(item => item.configured);
+
   const kiwoomFxPosition = summary.positions.find(position =>
     position.source === 'kiwoom' && position.currency === 'USD' && position.fx_rate_to_krw !== null,
   );
@@ -109,9 +119,9 @@ export function PortfolioDashboard() {
             <h1 className="text-3xl font-semibold tracking-tight">통합 자산 대시보드</h1>
             <p className="mt-2 text-sm text-muted-foreground">키움증권과 빗썸의 조회 전용 API를 통해 주식·코인·현금을 통합합니다.</p>
           </div>
-          <div className="flex gap-2">
-            <Button variant="default" size="sm" onClick={() => void syncAccounts()} disabled={isSyncing || configuredConnections.length === 0}>
-              <DatabaseZap size={14} className={cn('mr-2', isSyncing && 'animate-pulse')} />계좌 동기화
+          <div className="flex flex-wrap gap-2">
+            <Button variant="default" size="sm" onClick={() => void requestUpdate()} disabled={isRequestingUpdate || updateStatus.latest_job?.status === 'pending' || updateStatus.latest_job?.status === 'running'}>
+              <CloudUpload size={14} className={cn('mr-2', isRequestingUpdate && 'animate-pulse')} />Update
             </Button>
             <Button variant="outline" size="sm" onClick={() => void loadDashboard()} disabled={isLoading}>
               <RefreshCw size={14} className={cn('mr-2', isLoading && 'animate-spin')} />새로고침
@@ -123,9 +133,25 @@ export function PortfolioDashboard() {
           {connections.map(connection => <ConnectionBadge key={connection.source} connection={connection} />)}
           {kiwoomFxPosition?.fx_rate_to_krw && <Badge variant="outline" className="border-sky-500/30 text-sky-300">키움 환율 1 USD = {formatKrwRate(kiwoomFxPosition.fx_rate_to_krw)}</Badge>}
           {syncMessage && <span className="text-xs font-medium text-emerald-400">{syncMessage}</span>}
+          {updateStatus.latest_job?.status === 'pending' && <span className="text-xs text-amber-300">로컬 PC 업데이트 요청 대기</span>}
+          {updateStatus.latest_job?.status === 'running' && <span className="text-xs text-sky-300">로컬 PC에서 최신 데이터·AI 분석 생성 중</span>}
+          {updateStatus.latest_job?.status === 'failed' && <span className="text-xs text-red-300">최근 업데이트 실패: {updateStatus.latest_job.error}</span>}
+          {updateStatus.published_at && <span className="text-xs text-muted-foreground">마지막 업데이트 {new Date(updateStatus.published_at).toLocaleString('ko-KR')}</span>}
         </div>
 
         {error && <div role="alert" className="rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-300">{error}</div>}
+        {advisoryReport && (
+          <Card>
+            <CardHeader><CardTitle>Copilot 종합 의견</CardTitle></CardHeader>
+            <CardContent className="space-y-3 text-sm">
+              <p className="text-base font-semibold">{advisoryReport.summary.overall_view}</p>
+              {advisoryReport.summary.priority_actions?.length ? <div><strong>우선 검토</strong><ul className="ml-5 list-disc">{advisoryReport.summary.priority_actions.map(item => <li key={item}>{item}</li>)}</ul></div> : null}
+              {advisoryReport.summary.risk_notes?.length ? <div><strong>위험 요인</strong><ul className="ml-5 list-disc">{advisoryReport.summary.risk_notes.map(item => <li key={item}>{item}</li>)}</ul></div> : null}
+              {advisoryReport.summary.position_views && <div className="grid gap-2 md:grid-cols-2">{Object.entries(advisoryReport.summary.position_views).map(([symbol, view]) => <div key={symbol} className="rounded border p-3"><strong>{symbol}</strong><p className="text-muted-foreground">{view}</p></div>)}</div>}
+              {advisoryReport.summary.disclaimer && <p className="text-xs text-muted-foreground">{advisoryReport.summary.disclaimer}</p>}
+            </CardContent>
+          </Card>
+        )}
         {summary.missing_exchange_rates.length > 0 && (
           <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-200">
             {summary.missing_exchange_rates.join(', ')} 환율이 없어 해당 통화는 {summary.base_currency} 합계에서 제외됐습니다. `.env`의 FX 환율을 설정하세요.

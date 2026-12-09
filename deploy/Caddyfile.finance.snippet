@@ -1,0 +1,8 @@
+# Add inside the existing trmtdb.duckdns.org site block.
+redir /finance /finance/ 308
+handle_path /finance/* {
+    reverse_proxy 127.0.0.1:8010
+}
+handle {
+    reverse_proxy localhost:5050
+}

@@ -1,0 +1,23 @@
+[Unit]
+Description=Private AI Finance Snapshot Dashboard
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ai-finance
+Group=ai-finance
+WorkingDirectory=/opt/ai-finance/current
+EnvironmentFile=/etc/ai-finance/finance.env
+ExecStart=/opt/ai-finance/venv/bin/python -m uvicorn app.backend.snapshot_main:app --host 127.0.0.1 --port 8010 --proxy-headers --forwarded-allow-ips=127.0.0.1
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/ai-finance
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

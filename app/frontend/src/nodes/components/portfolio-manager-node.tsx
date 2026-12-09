@@ -60,9 +60,10 @@ export function PortfolioManagerNode({
         ]);
         setAvailableModels(models);
         
-        // Set default model if no model is currently selected
-        if (!selectedModel && defaultModel) {
-          setSelectedModel(defaultModel);
+        // Prefer the authenticated local Copilot CLI; fall back to the configured default.
+        const copilot = models.find(model => model.model_name === 'copilot-cli');
+        if (!selectedModel && (copilot || defaultModel)) {
+          setSelectedModel(copilot || defaultModel);
         }
       } catch (error) {
         console.error('Failed to load models:', error);
