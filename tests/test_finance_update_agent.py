@@ -1,4 +1,4 @@
-from scripts.finance_update_agent import run_once
+from scripts.finance_update_agent import _safe_error, queue_update, run_once
 
 
 class FakeResponse:
@@ -16,14 +16,17 @@ class FakeResponse:
 
 
 class FakeHttp:
-    def __init__(self, claim):
+    def __init__(self, claim, schedule=None):
         self.claim = claim
+        self.schedule = schedule
         self.posts = []
 
     def post(self, url, **kwargs):
         self.posts.append((url, kwargs))
         if url.endswith("/claim"):
             return self.claim
+        if url.endswith("/schedule") and self.schedule is not None:
+            return self.schedule
         return FakeResponse(200, {"status": "completed"})
 
 
@@ -56,3 +59,26 @@ def test_agent_reports_bounded_failure_without_secret():
     assert result == 1
     assert client.posts[-1][0].endswith("/agent/update/9/fail")
     assert len(client.posts[-1][1]["json"]["error"]) <= 1000
+
+
+def test_queue_update_uses_agent_only_schedule_endpoint():
+    client = FakeHttp(FakeResponse(204))
+
+    result = queue_update(client, "https://example/finance", "k" * 40)
+
+    assert result == 0
+    assert client.posts[0][0].endswith("/agent/update/schedule")
+    assert client.posts[0][1]["headers"]["X-Update-Agent-Key"] == "k" * 40
+
+
+def test_queue_update_returns_failure_without_traceback():
+    client = FakeHttp(FakeResponse(204), schedule=FakeResponse(500))
+
+    assert queue_update(client, "https://example/finance", "k" * 40) == 1
+
+
+def test_error_text_redacts_query_secrets():
+    text = _safe_error(RuntimeError('request failed ?crtfc_key=supersecret&corp_code=123'))
+
+    assert 'supersecret' not in text
+    assert 'crtfc_key=[REDACTED]' in text

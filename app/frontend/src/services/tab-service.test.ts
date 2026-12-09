@@ -11,4 +11,12 @@ describe('TabService dashboard integration', () => {
     expect(tab.title).toBe('통합 자산');
     expect(tab.content).toBeTruthy();
   });
+
+  it('creates a separate stock intelligence tab', () => {
+    const tab = TabService.createStockIntelligenceTab();
+
+    expect(tab.type).toBe('intelligence');
+    expect(tab.title).toBe('종목별 판단');
+    expect(tab.content).toBeTruthy();
+  });
 });

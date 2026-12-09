@@ -1,6 +1,5 @@
-import os
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -10,15 +9,15 @@ from sqlalchemy.pool import StaticPool
 
 from app.backend.database.connection import Base, get_db
 
-
 AGENT_KEY = "a" * 40
 
 
 def make_client(monkeypatch, sqlite_url: str | None = None):
     monkeypatch.setenv("FINANCE_AGENT_KEY", AGENT_KEY)
     monkeypatch.setenv("PORTFOLIO_SNAPSHOT_MODE", "true")
+    from app.backend.portfolio_updates import agent_router
+    from app.backend.portfolio_updates import router as update_router
     from app.backend.routes.portfolio import router as portfolio_router
-    from app.backend.portfolio_updates import agent_router, router as update_router
 
     engine = create_engine(
         sqlite_url or "sqlite://",
@@ -83,6 +82,18 @@ def test_agent_key_and_atomic_single_claim(monkeypatch):
     assert second_claim.status_code == 204
 
 
+def test_agent_can_schedule_one_daily_update_with_agent_key(monkeypatch):
+    client = make_client(monkeypatch)
+
+    assert client.post("/agent/update/schedule").status_code == 401
+    first = client.post("/agent/update/schedule", headers={"X-Update-Agent-Key": AGENT_KEY})
+    second = client.post("/agent/update/schedule", headers={"X-Update-Agent-Key": AGENT_KEY})
+
+    assert first.status_code == 202
+    assert first.json()["status"] == "pending"
+    assert second.json()["id"] == first.json()["id"]
+
+
 def test_agent_recovers_a_stale_running_job(monkeypatch):
     from app.backend.database.models import PortfolioUpdateJob
 
@@ -90,8 +101,8 @@ def test_agent_recovers_a_stale_running_job(monkeypatch):
     with client.app.state.testing_session() as db:
         job = PortfolioUpdateJob(
             status="running",
-            requested_at=datetime.now(timezone.utc) - timedelta(hours=2),
-            started_at=datetime.now(timezone.utc) - timedelta(hours=2),
+            requested_at=datetime.now(UTC) - timedelta(hours=2),
+            started_at=datetime.now(UTC) - timedelta(hours=2),
         )
         db.add(job)
         db.commit()
@@ -116,7 +127,14 @@ def test_agent_completion_atomically_publishes_snapshot_and_advisory(monkeypatch
             "currency": "KRW", "source": "kiwoom", "external_id": "KRX:005930"
         }],
         "advisory": {
+            "as_of": "2026-12-09T02:39:53+00:00",
             "evidence": [{"symbol": "005930"}],
+            "daily_brief": [{
+                "symbol": "005930", "name": "삼성전자", "currency": "KRW",
+                "decision": "보유 점검", "risk_level": "보통", "evidence_quality": "충분",
+                "positive_signals": ["최근 순이익 흑자"], "negative_signals": [],
+                "technical": {}, "fundamentals": {}, "news": [], "filings": [], "warnings": [],
+            }],
             "summary": {
                 "overall_view": "중립", "priority_actions": [], "risk_notes": [],
                 "position_views": {"005930": "관망"}, "disclaimer": "투자 조언 아님"
@@ -135,6 +153,8 @@ def test_agent_completion_atomically_publishes_snapshot_and_advisory(monkeypatch
     assert [item["symbol"] for item in portfolio["positions"]] == ["005930"]
     advisory = client.get("/portfolio/advisory").json()
     assert advisory["summary"]["overall_view"] == "중립"
+    assert advisory["daily_brief"][0]["decision"] == "보유 점검"
+    assert advisory["as_of"] == "2026-12-09T02:39:53Z"
     status = client.get("/portfolio/update-status").json()
     assert status["latest_job"]["status"] == "completed"
     assert status["published_at"] is not None

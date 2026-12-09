@@ -1,6 +1,7 @@
 param(
     [string]$ProjectRoot = "F:\TRMT\ai-hedge-fund",
-    [string]$AgentEnvFile = "$env:LOCALAPPDATA\TRMT\credentials\ai-finance-agent.env"
+    [string]$AgentEnvFile = "$env:LOCALAPPDATA\TRMT\credentials\ai-finance-agent.env",
+    [switch]$QueueUpdate
 )
 
 $ErrorActionPreference = "Stop"
@@ -24,7 +25,9 @@ try {
     $python = Join-Path $ProjectRoot ".venv\Scripts\python.exe"
     if (-not (Test-Path -LiteralPath $python)) { throw "Project Python not found" }
     Push-Location $ProjectRoot
-    & $python "scripts\finance_update_agent.py" --once
+    $agentArgs = @("scripts\finance_update_agent.py", "--once")
+    if ($QueueUpdate) { $agentArgs += "--queue-update" }
+    & $python @agentArgs
     exit $LASTEXITCODE
 } finally {
     Pop-Location -ErrorAction SilentlyContinue

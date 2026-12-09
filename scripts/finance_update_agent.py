@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import sys
 import time
 from collections.abc import Callable
@@ -36,7 +37,7 @@ def run_once(
         completed.raise_for_status()
         return 0
     except Exception as exc:
-        error = f"{type(exc).__name__}: {exc}"[:1000]
+        error = _safe_error(exc)
         try:
             failed = http_client.post(
                 _url(base_url, f"/agent/update/{job_id}/fail"),
@@ -47,6 +48,29 @@ def run_once(
         except Exception:
             pass
         return 1
+
+
+def queue_update(http_client: Any, base_url: str, agent_key: str) -> int:
+    try:
+        response = http_client.post(
+            _url(base_url, "/agent/update/schedule"),
+            headers={"X-Update-Agent-Key": agent_key},
+        )
+        response.raise_for_status()
+        return 0
+    except Exception as exc:
+        print(_safe_error(exc), file=sys.stderr)
+        return 1
+
+
+def _safe_error(exc: Exception) -> str:
+    text = f"{type(exc).__name__}: {exc}"
+    text = re.sub(
+        r"(?i)(crtfc_key|api[_-]?key|secret|token)=([^&\s]+)",
+        r"\1=[REDACTED]",
+        text,
+    )
+    return text[:1000]
 
 
 def build_local_payload() -> dict[str, Any]:
@@ -88,6 +112,7 @@ def build_local_payload() -> dict[str, Any]:
 def main() -> int:
     parser = argparse.ArgumentParser(description="Outbound-only AI finance snapshot update agent")
     parser.add_argument("--once", action="store_true", help="Poll once and exit")
+    parser.add_argument("--queue-update", action="store_true", help="Queue a daily update before polling")
     parser.add_argument("--interval", type=int, default=30, help="Polling interval in seconds")
     args = parser.parse_args()
     base_url = os.getenv("FINANCE_SERVER_URL", "").strip()
@@ -99,6 +124,10 @@ def main() -> int:
         print("FINANCE_AGENT_KEY must contain at least 32 characters", file=sys.stderr)
         return 2
     with httpx.Client(timeout=httpx.Timeout(60, connect=15)) as client:
+        if args.queue_update:
+            queued = queue_update(client, base_url, agent_key)
+            if queued:
+                return queued
         while True:
             result = run_once(client, build_local_payload, base_url, agent_key)
             if args.once:

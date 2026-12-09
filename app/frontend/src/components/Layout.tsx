@@ -44,6 +44,10 @@ function LayoutContent() {
     openTab(TabService.createDashboardTab());
   };
 
+  const handleStockIntelligenceClick = () => {
+    openTab(TabService.createStockIntelligenceTab());
+  };
+
   // Add keyboard shortcuts for toggling sidebars and fit view
   useLayoutKeyboardShortcuts(
     () => setIsRightCollapsed(!isRightCollapsed), // Cmd+I for right sidebar
@@ -106,6 +110,7 @@ function LayoutContent() {
         onToggleBottom={toggleBottomPanel}
         onSettingsClick={handleSettingsClick}
         onDashboardClick={handleDashboardClick}
+        onStockIntelligenceClick={handleStockIntelligenceClick}
       />
 
       {/* Tab Bar - positioned absolutely like bottom panel */}

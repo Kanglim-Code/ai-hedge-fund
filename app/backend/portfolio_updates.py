@@ -3,7 +3,7 @@ from __future__ import annotations
 import hmac
 import json
 import os
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Response, status
@@ -12,7 +12,11 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.backend.database.connection import get_db
-from app.backend.database.models import AssetPosition, PortfolioPublication, PortfolioUpdateJob
+from app.backend.database.models import (
+    AssetPosition,
+    PortfolioPublication,
+    PortfolioUpdateJob,
+)
 from app.backend.models.portfolio import PortfolioPositionInput
 
 router = APIRouter(prefix="/portfolio", tags=["portfolio-updates"])
@@ -29,8 +33,26 @@ class AdvisorySummaryPayload(BaseModel):
     disclaimer: str = Field(default="", max_length=5000)
 
 
+class DailyBriefPayload(BaseModel):
+    symbol: str = Field(min_length=1, max_length=30)
+    name: str = Field(min_length=1, max_length=200)
+    currency: str = Field(min_length=3, max_length=3)
+    decision: str = Field(min_length=1, max_length=100)
+    risk_level: str = Field(min_length=1, max_length=30)
+    evidence_quality: str = Field(min_length=1, max_length=30)
+    positive_signals: list[str] = Field(default_factory=list, max_length=50)
+    negative_signals: list[str] = Field(default_factory=list, max_length=50)
+    technical: dict[str, Any] = Field(default_factory=dict)
+    fundamentals: dict[str, Any] = Field(default_factory=dict)
+    news: list[dict[str, Any]] = Field(default_factory=list, max_length=20)
+    filings: list[dict[str, Any]] = Field(default_factory=list, max_length=20)
+    warnings: list[str] = Field(default_factory=list, max_length=50)
+
+
 class AdvisoryPayload(BaseModel):
+    as_of: datetime | None = None
     evidence: list[dict[str, Any]] = Field(default_factory=list, max_length=500)
+    daily_brief: list[DailyBriefPayload] = Field(default_factory=list, max_length=500)
     summary: AdvisorySummaryPayload
 
 
@@ -64,6 +86,10 @@ def require_agent_key(x_update_agent_key: str | None = Header(default=None)) -> 
 
 @router.post("/update-requests", status_code=status.HTTP_202_ACCEPTED)
 def request_update(db: Session = Depends(get_db)) -> dict[str, Any]:
+    return _ensure_active_job(db)
+
+
+def _ensure_active_job(db: Session) -> dict[str, Any]:
     # SQLite has no row-level SELECT FOR UPDATE. An immediate transaction
     # serializes the check-and-insert so concurrent clicks cannot create two jobs.
     db.execute(text("BEGIN IMMEDIATE"))
@@ -79,6 +105,11 @@ def request_update(db: Session = Depends(get_db)) -> dict[str, Any]:
         db.commit()
         db.refresh(active)
     return _job_payload(active)
+
+
+@agent_router.post("/schedule", dependencies=[Depends(require_agent_key)], status_code=status.HTTP_202_ACCEPTED)
+def schedule_update(db: Session = Depends(get_db)) -> dict[str, Any]:
+    return _ensure_active_job(db)
 
 
 @router.get("/update-status")
@@ -102,7 +133,7 @@ def latest_advisory(db: Session = Depends(get_db)) -> dict[str, Any]:
 @agent_router.post("/claim", dependencies=[Depends(require_agent_key)], response_model=None)
 def claim_update(db: Session = Depends(get_db)):
     stale_after_minutes = max(int(os.getenv("FINANCE_JOB_STALE_MINUTES", "60")), 10)
-    cutoff = datetime.now(timezone.utc) - timedelta(minutes=stale_after_minutes)
+    cutoff = datetime.now(UTC) - timedelta(minutes=stale_after_minutes)
     db.query(PortfolioUpdateJob).filter(
         PortfolioUpdateJob.status == "running",
         PortfolioUpdateJob.started_at < cutoff,
@@ -120,7 +151,7 @@ def claim_update(db: Session = Depends(get_db)):
         )
         if job is None:
             return Response(status_code=status.HTTP_204_NO_CONTENT)
-        started = datetime.now(timezone.utc)
+        started = datetime.now(UTC)
         changed = (
             db.query(PortfolioUpdateJob)
             .filter(PortfolioUpdateJob.id == job.id, PortfolioUpdateJob.status == "pending")
@@ -141,7 +172,7 @@ def complete_update(job_id: int, payload: PublicationPayload, db: Session = Depe
     if job.status != "running":
         raise HTTPException(status_code=409, detail="Update job is not running")
 
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     try:
         db.query(AssetPosition).delete()
         for position in payload.positions:
@@ -175,7 +206,7 @@ def fail_update(job_id: int, payload: FailurePayload, db: Session = Depends(get_
     if job.status != "running":
         raise HTTPException(status_code=409, detail="Update job is not running")
     job.status = "failed"
-    job.completed_at = datetime.now(timezone.utc)
+    job.completed_at = datetime.now(UTC)
     job.error = payload.error
     db.commit()
     db.refresh(job)
