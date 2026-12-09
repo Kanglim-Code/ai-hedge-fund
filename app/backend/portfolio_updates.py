@@ -3,7 +3,7 @@ from __future__ import annotations
 import hmac
 import json
 import os
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Response, status
@@ -133,7 +133,7 @@ def latest_advisory(db: Session = Depends(get_db)) -> dict[str, Any]:
 @agent_router.post("/claim", dependencies=[Depends(require_agent_key)], response_model=None)
 def claim_update(db: Session = Depends(get_db)):
     stale_after_minutes = max(int(os.getenv("FINANCE_JOB_STALE_MINUTES", "60")), 10)
-    cutoff = datetime.now(UTC) - timedelta(minutes=stale_after_minutes)
+    cutoff = datetime.now(timezone.utc) - timedelta(minutes=stale_after_minutes)
     db.query(PortfolioUpdateJob).filter(
         PortfolioUpdateJob.status == "running",
         PortfolioUpdateJob.started_at < cutoff,
@@ -151,7 +151,7 @@ def claim_update(db: Session = Depends(get_db)):
         )
         if job is None:
             return Response(status_code=status.HTTP_204_NO_CONTENT)
-        started = datetime.now(UTC)
+        started = datetime.now(timezone.utc)
         changed = (
             db.query(PortfolioUpdateJob)
             .filter(PortfolioUpdateJob.id == job.id, PortfolioUpdateJob.status == "pending")
@@ -172,7 +172,7 @@ def complete_update(job_id: int, payload: PublicationPayload, db: Session = Depe
     if job.status != "running":
         raise HTTPException(status_code=409, detail="Update job is not running")
 
-    now = datetime.now(UTC)
+    now = datetime.now(timezone.utc)
     try:
         db.query(AssetPosition).delete()
         for position in payload.positions:
@@ -206,7 +206,7 @@ def fail_update(job_id: int, payload: FailurePayload, db: Session = Depends(get_
     if job.status != "running":
         raise HTTPException(status_code=409, detail="Update job is not running")
     job.status = "failed"
-    job.completed_at = datetime.now(UTC)
+    job.completed_at = datetime.now(timezone.utc)
     job.error = payload.error
     db.commit()
     db.refresh(job)
