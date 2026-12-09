@@ -51,6 +51,12 @@ const formatPercent = (value: number | null) => value === null ? '—' : `${valu
 const formatKrwRate = (value: number) => new Intl.NumberFormat('ko-KR', {
   style: 'currency', currency: 'KRW', minimumFractionDigits: 2, maximumFractionDigits: 2,
 }).format(value);
+const positionLabel = (symbol: string, positions: PortfolioPosition[]) => {
+  const normalized = symbol.trim().toUpperCase();
+  const position = positions.find(item => item.symbol.trim().toUpperCase() === normalized);
+  const name = position?.name?.trim();
+  return name && name.toUpperCase() !== normalized ? `${name} (${symbol})` : symbol;
+};
 
 async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, { ...init, credentials: 'include' });
@@ -147,7 +153,7 @@ export function PortfolioDashboard() {
               <p className="text-base font-semibold">{advisoryReport.summary.overall_view}</p>
               {advisoryReport.summary.priority_actions?.length ? <div><strong>우선 검토</strong><ul className="ml-5 list-disc">{advisoryReport.summary.priority_actions.map(item => <li key={item}>{item}</li>)}</ul></div> : null}
               {advisoryReport.summary.risk_notes?.length ? <div><strong>위험 요인</strong><ul className="ml-5 list-disc">{advisoryReport.summary.risk_notes.map(item => <li key={item}>{item}</li>)}</ul></div> : null}
-              {advisoryReport.summary.position_views && <div className="grid gap-2 md:grid-cols-2">{Object.entries(advisoryReport.summary.position_views).map(([symbol, view]) => <div key={symbol} className="rounded border p-3"><strong>{symbol}</strong><p className="text-muted-foreground">{view}</p></div>)}</div>}
+              {advisoryReport.summary.position_views && <div className="grid gap-2 md:grid-cols-2">{Object.entries(advisoryReport.summary.position_views).map(([symbol, view]) => <div key={symbol} className="rounded border p-3"><strong>{positionLabel(symbol, summary.positions)}</strong><p className="text-muted-foreground">{view}</p></div>)}</div>}
               {advisoryReport.summary.disclaimer && <p className="text-xs text-muted-foreground">{advisoryReport.summary.disclaimer}</p>}
             </CardContent>
           </Card>

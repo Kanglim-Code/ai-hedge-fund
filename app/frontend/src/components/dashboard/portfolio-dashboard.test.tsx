@@ -116,6 +116,7 @@ describe('PortfolioDashboard', () => {
 
     expect(await screen.findByText('Copilot 종합 의견')).toBeInTheDocument();
     expect(screen.getByText('중립')).toBeInTheDocument();
+    expect(screen.getByText('Apple (AAPL)')).toBeInTheDocument();
     expect(screen.getByText(/마지막 업데이트/)).toBeInTheDocument();
   });
 
