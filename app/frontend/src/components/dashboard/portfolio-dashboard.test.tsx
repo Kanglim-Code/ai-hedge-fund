@@ -102,6 +102,39 @@ describe('PortfolioDashboard', () => {
     expect(screen.getByText('키움 환율 1 USD = ₩1,524.50')).toBeInTheDocument();
   });
 
+  it('pins Kiwoom KRW and USD deposits to the first two holding rows', async () => {
+    const cashSummary = {
+      ...summary,
+      positions: [
+        ...summary.positions,
+        {
+          ...summary.positions[0], id: 3, symbol: 'USD', name: '키움 USD 예수금',
+          asset_type: 'cash', quantity: 1585.43, average_cost: 1, current_price: 1,
+          source: 'kiwoom', external_id: 'CASH:USD', market_value: 1585.43,
+        },
+        {
+          ...summary.positions[0], id: 4, symbol: 'KRW', name: '키움 KRW 예수금',
+          asset_type: 'cash', quantity: 1200000, average_cost: 1, current_price: 1,
+          currency: 'KRW', fx_rate_to_krw: null, source: 'kiwoom', external_id: 'CASH:KRW',
+          market_value: 1200000,
+        },
+      ],
+    };
+    vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith('/connections')) return response(connections);
+      if (url.endsWith('/update-status')) return response({ latest_job: null, published_at: null });
+      if (url.endsWith('/advisory')) return Promise.resolve({ ok: false, status: 404, json: async () => ({}) });
+      return response(cashSummary);
+    }));
+
+    render(<PortfolioDashboard />);
+    await screen.findByText('키움 KRW 예수금');
+    const holdingRows = screen.getAllByRole('row').slice(1);
+    expect(holdingRows[0]).toHaveTextContent('키움 KRW 예수금');
+    expect(holdingRows[1]).toHaveTextContent('키움 USD 예수금');
+  });
+
   it('loads the last published Copilot advisory after a page reload', async () => {
     const advisory = { evidence: [{ symbol: 'AAPL' }], summary: { overall_view: '중립', priority_actions: ['검토'], risk_notes: [], position_views: { AAPL: '보유' }, disclaimer: '참고용' } };
     const fetchMock = vi.fn((input: RequestInfo | URL) => {

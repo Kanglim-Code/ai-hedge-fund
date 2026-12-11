@@ -50,7 +50,15 @@ class KiwoomClient:
 
     def fetch_positions(self) -> list[PortfolioPositionInput]:
         token = self._access_token()
-        return self._fetch_domestic_positions(token) + self._fetch_us_positions(token)
+        domestic_cash = self._fetch_domestic_cash(token)
+        domestic_positions = self._fetch_domestic_positions(token)
+        us_positions = self._fetch_us_positions(token)
+        usd_fx_rate = next(
+            (position.fx_rate_to_krw for position in us_positions if position.fx_rate_to_krw),
+            None,
+        )
+        us_cash = self._fetch_us_cash(token, usd_fx_rate)
+        return [domestic_cash, us_cash, *domestic_positions, *us_positions]
 
     def fetch_daily_prices(
         self, symbol: str, currency: str, start_date: str, end_date: str
@@ -178,6 +186,33 @@ class KiwoomClient:
 
         raise RuntimeError("Kiwoom balance pagination exceeded 100 pages")
 
+    def _fetch_domestic_cash(self, token: str) -> PortfolioPositionInput:
+        response = self.http_client.post(
+            f"{self.base_url}/api/dostk/acnt",
+            headers={
+                "Content-Type": "application/json;charset=UTF-8",
+                "authorization": f"Bearer {token}",
+                "api-id": "kt00001",
+                "cont-yn": "N",
+                "next-key": "",
+            },
+            json={"qry_tp": "3"},
+        )
+        response.raise_for_status()
+        payload = response.json()
+        _raise_kiwoom_error(payload, "domestic cash balance")
+        return PortfolioPositionInput(
+            symbol="KRW",
+            name="키움 KRW 예수금",
+            asset_type=AssetType.CASH,
+            quantity=_number(payload.get("entr")),
+            average_cost=1,
+            current_price=1,
+            currency=Currency.KRW,
+            source=self.source,
+            external_id="CASH:KRW",
+        )
+
     def _fetch_us_positions(self, token: str) -> list[PortfolioPositionInput]:
         positions: list[PortfolioPositionInput] = []
         continuation = "N"
@@ -233,6 +268,42 @@ class KiwoomClient:
             continuation = "Y"
 
         raise RuntimeError("Kiwoom US balance pagination exceeded 100 pages")
+
+    def _fetch_us_cash(self, token: str, fx_rate_to_krw: float | None) -> PortfolioPositionInput:
+        response = self.http_client.post(
+            f"{self.base_url}/api/us/acnt",
+            headers={
+                "Content-Type": "application/json;charset=UTF-8",
+                "authorization": f"Bearer {token}",
+                "api-id": "ust21110",
+                "cont-yn": "N",
+                "next-key": "",
+            },
+            json={},
+        )
+        response.raise_for_status()
+        payload = response.json()
+        _raise_kiwoom_error(payload, "US cash balance")
+        usd = next(
+            (
+                item
+                for item in payload.get("result_list", [])
+                if str(item.get("crnc_code", "")).strip().upper() == "USD"
+            ),
+            {},
+        )
+        return PortfolioPositionInput(
+            symbol="USD",
+            name="키움 USD 예수금",
+            asset_type=AssetType.CASH,
+            quantity=_number(usd.get("fc_entra")),
+            average_cost=1,
+            current_price=1,
+            currency=Currency.USD,
+            fx_rate_to_krw=fx_rate_to_krw,
+            source=self.source,
+            external_id="CASH:USD",
+        )
 
 
 def _number(value: Any) -> float:

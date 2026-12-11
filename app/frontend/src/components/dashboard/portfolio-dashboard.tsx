@@ -57,6 +57,12 @@ const positionLabel = (symbol: string, positions: PortfolioPosition[]) => {
   const name = position?.name?.trim();
   return name && name.toUpperCase() !== normalized ? `${name} (${symbol})` : symbol;
 };
+const holdingPriority = (position: PortfolioPosition) => {
+  if (position.asset_type === 'cash' && position.source === 'kiwoom' && position.currency === 'KRW') return 0;
+  if (position.asset_type === 'cash' && position.source === 'kiwoom' && position.currency === 'USD') return 1;
+  if (position.asset_type === 'cash') return 2;
+  return 3;
+};
 
 async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, { ...init, credentials: 'include' });
@@ -115,6 +121,10 @@ export function PortfolioDashboard() {
   const kiwoomFxPosition = summary.positions.find(position =>
     position.source === 'kiwoom' && position.currency === 'USD' && position.fx_rate_to_krw !== null,
   );
+  const displayedPositions = summary.positions
+    .map((position, index) => ({ position, index }))
+    .sort((left, right) => holdingPriority(left.position) - holdingPriority(right.position) || left.index - right.index)
+    .map(({ position }) => position);
 
   return (
     <section className="h-full overflow-auto bg-background p-6">
@@ -191,7 +201,7 @@ export function PortfolioDashboard() {
             {isLoading && summary.positions.length === 0 ? <div className="py-12 text-center text-sm text-muted-foreground">포트폴리오를 불러오는 중입니다…</div>
               : summary.positions.length === 0 ? <div className="py-12 text-center text-sm text-muted-foreground">API 키를 로컬 `.env`에 설정한 뒤 계좌 동기화를 실행하세요.</div>
               : <Table><TableHeader><TableRow><TableHead>자산</TableHead><TableHead>출처</TableHead><TableHead>구분</TableHead><TableHead className="text-right">수량</TableHead><TableHead className="text-right">현재가</TableHead><TableHead className="text-right">평가금액</TableHead><TableHead className="text-right">손익</TableHead></TableRow></TableHeader>
-                <TableBody>{summary.positions.map(position => <TableRow key={position.id}>
+                <TableBody>{displayedPositions.map(position => <TableRow key={position.id}>
                   <TableCell><div className="font-medium">{position.name}</div><div className="text-xs text-muted-foreground">{position.symbol} · {position.currency}</div></TableCell>
                   <TableCell><Badge variant="secondary">{SOURCE_LABELS[position.source] ?? position.source}</Badge></TableCell>
                   <TableCell><AssetBadge type={position.asset_type} /></TableCell>
