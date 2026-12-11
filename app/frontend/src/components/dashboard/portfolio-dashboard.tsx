@@ -207,7 +207,17 @@ export function PortfolioDashboard() {
                   <TableCell><AssetBadge type={position.asset_type} /></TableCell>
                   <TableCell className="text-right tabular-nums">{position.quantity.toLocaleString()}</TableCell>
                   <TableCell className="text-right tabular-nums">{formatCurrency(position.current_price, position.currency)}</TableCell>
-                  <TableCell className="text-right font-medium tabular-nums">{formatCurrency(position.market_value, position.currency)}</TableCell>
+                  <TableCell className="text-right font-medium tabular-nums">
+                    <div>{formatCurrency(position.market_value, position.currency)}</div>
+                    {position.asset_type === 'stock' && position.market_value_base !== null && (
+                      <>
+                        <div className="mt-1 text-xs font-semibold text-sky-300">KRW 기준 {formatCurrency(position.market_value_base, 'KRW')}</div>
+                        {position.currency !== 'KRW' && position.fx_rate_to_krw !== null && (
+                          <div className="mt-0.5 text-[11px] font-normal text-muted-foreground">적용 환율 1 {position.currency} = {formatKrwRate(position.fx_rate_to_krw)}</div>
+                        )}
+                      </>
+                    )}
+                  </TableCell>
                   <TableCell className={cn('text-right tabular-nums', position.unrealized_pnl >= 0 ? 'text-emerald-400' : 'text-red-400')}><div>{formatCurrency(position.unrealized_pnl, position.currency)}</div><div className="text-xs">{formatPercent(position.unrealized_pnl_percent)}</div></TableCell>
                 </TableRow>)}</TableBody></Table>}
           </CardContent>

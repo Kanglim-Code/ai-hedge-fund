@@ -35,9 +35,9 @@ const summary = {
       cost_basis: 200,
       unrealized_pnl: 40,
       unrealized_pnl_percent: 20,
-      market_value_base: 240,
-      cost_basis_base: 200,
-      unrealized_pnl_base: 40,
+      market_value_base: 365880,
+      cost_basis_base: 304900,
+      unrealized_pnl_base: 60980,
     },
     {
       id: 2,
@@ -100,6 +100,8 @@ describe('PortfolioDashboard', () => {
     expect(screen.getByText('키움 연결됨')).toBeInTheDocument();
     expect(screen.getByText('빗썸 연결됨')).toBeInTheDocument();
     expect(screen.getByText('키움 환율 1 USD = ₩1,524.50')).toBeInTheDocument();
+    expect(screen.getByText('KRW 기준 ₩365,880')).toBeInTheDocument();
+    expect(screen.getByText('적용 환율 1 USD = ₩1,524.50')).toBeInTheDocument();
   });
 
   it('pins Kiwoom KRW and USD deposits to the first two holding rows', async () => {
